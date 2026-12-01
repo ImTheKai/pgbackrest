@@ -145,6 +145,12 @@ New-Item -ItemType Directory -Force "$WorkPath\ts1", "$WorkPath\ts1-restore", "$
 & icacls.exe $WorkPath /grant "$([Security.Principal.WindowsIdentity]::GetCurrent().Name):(OI)(CI)F" /T /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "unable to set permissions on $WorkPath" }
 
+# Copy the CA file into the test path since PostgreSQL, which runs archive_command, may not be able to read it where it is
+if ($S3CaFile) {
+    Copy-Item $S3CaFile "$WorkPath\s3-ca.crt"
+    $S3CaFile = "$WorkPath\s3-ca.crt"
+}
+
 $repo = if ($S3Endpoint) {
     @("repo1-type=s3", "repo1-path=/$Stanza-$PID", "repo1-s3-bucket=$S3Bucket", "repo1-s3-endpoint=$S3Endpoint",
         "repo1-storage-port=$S3Port", "repo1-s3-region=$S3Region", "repo1-s3-key=$S3Key", "repo1-s3-key-secret=$S3KeySecret",
@@ -279,6 +285,15 @@ Pgbr start | Out-Null
 Pgbr check | Out-Null
 
 Write-Host "PASSED $TestTotal tests" -ForegroundColor Green
+}
+catch {
+    # Show the logs that explain most failures
+    foreach ($log in @(Get-ChildItem "$WorkPath\log\*.log", "$WorkPath\*.log" -ErrorAction SilentlyContinue)) {
+        Write-Host "--- $($log.FullName) (last 40 lines)"
+        Get-Content $log.FullName -Tail 40 | Write-Host
+    }
+
+    throw
 }
 finally {
     foreach ($data in $Primary, $Restore) {
