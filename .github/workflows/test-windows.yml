@@ -98,52 +98,50 @@ jobs:
           $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           & "$bin\pgbackrest.exe" version
 
-      - name: Start S3 Server
-        if: matrix.repo == 's3'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $s3 = "$env:RUNNER_TEMP\s3"
-          New-Item -ItemType Directory -Force "$s3\data\pgbackrest" | Out-Null
-
-          # s3proxy with a filesystem backend, where a bucket is a path
-          Invoke-WebRequest https://github.com/gaul/s3proxy/releases/download/s3proxy-4.3.0/s3proxy -OutFile "$s3\s3proxy.jar"
-
-          if ((Get-FileHash "$s3\s3proxy.jar").Hash -ne 'B3142E1AF25654FF68C41D2E7B10D6821E099FFA0690C184E1257497F51229F9') {
-              throw 's3proxy checksum mismatch'
-          }
-
-          # TLS with the test certificate, which is valid for 127.0.0.1, so the test CA can be used to verify the server
-          $cert = "$env:GITHUB_WORKSPACE\pgbackrest\test\certificate"
-          & "$env:ProgramFiles\Git\usr\bin\openssl.exe" pkcs12 -export -in "$cert\pgbackrest-test-server.crt" `
-              -inkey "$cert\pgbackrest-test-server.key" -out "$s3\keystore.p12" -passout pass:pgbackrest -name s3proxy
-
-          @(
-              's3proxy.secure-endpoint=https://127.0.0.1:9000'
-              's3proxy.keystore-path=keystore.p12'
-              's3proxy.keystore-password=pgbackrest'
-              's3proxy.authorization=aws-v2-or-v4'
-              's3proxy.identity=pgbrAccessKey'
-              's3proxy.credential=pgbrSecretKey123'
-              'jclouds.provider=filesystem'
-              'jclouds.filesystem.basedir=data'
-          ) | Set-Content -Encoding ascii "$s3\s3proxy.conf"
-
-          Start-Process "$env:JAVA_HOME_21_X64\bin\java.exe" -ArgumentList '-jar', 's3proxy.jar', '--properties', 's3proxy.conf' `
-              -WorkingDirectory $s3 -RedirectStandardOutput "$s3\s3proxy.log" -RedirectStandardError "$s3\s3proxy.err"
-
-          $timeEnd = (Get-Date).AddSeconds(60)
-
-          while (-not (Test-NetConnection 127.0.0.1 -Port 9000 -WarningAction SilentlyContinue).TcpTestSucceeded) {
-              if ((Get-Date) -gt $timeEnd) { Get-Content "$s3\s3proxy.log", "$s3\s3proxy.err"; throw 's3proxy did not start' }
-              Start-Sleep -Seconds 1
-          }
-
+      # The S3 server is started in the same step as the test since processes started by a step end with the step on Windows
       - name: Integration Test
         run: |
           $ErrorActionPreference = 'Stop'
           $param = @{PgBin = $env:PGBIN; WorkPath = "$env:RUNNER_TEMP\pgbr-test"}
 
           if ('${{matrix.repo}}' -eq 's3') {
+              $s3 = "$env:RUNNER_TEMP\s3"
+              New-Item -ItemType Directory -Force "$s3\data\pgbackrest" | Out-Null
+
+              # s3proxy with a filesystem backend, where a bucket is a path
+              Invoke-WebRequest https://github.com/gaul/s3proxy/releases/download/s3proxy-4.3.0/s3proxy -OutFile "$s3\s3proxy.jar"
+
+              if ((Get-FileHash "$s3\s3proxy.jar").Hash -ne 'B3142E1AF25654FF68C41D2E7B10D6821E099FFA0690C184E1257497F51229F9') {
+                  throw 's3proxy checksum mismatch'
+              }
+
+              # TLS with the test certificate, which is valid for 127.0.0.1, so the test CA can be used to verify the server
+              $cert = "$env:GITHUB_WORKSPACE\pgbackrest\test\certificate"
+              & "$env:ProgramFiles\Git\usr\bin\openssl.exe" pkcs12 -export -in "$cert\pgbackrest-test-server.crt" `
+                  -inkey "$cert\pgbackrest-test-server.key" -out "$s3\keystore.p12" -passout pass:pgbackrest -name s3proxy
+
+              @(
+                  's3proxy.secure-endpoint=https://127.0.0.1:9000'
+                  's3proxy.keystore-path=keystore.p12'
+                  's3proxy.keystore-password=pgbackrest'
+                  's3proxy.authorization=aws-v2-or-v4'
+                  's3proxy.identity=pgbrAccessKey'
+                  's3proxy.credential=pgbrSecretKey123'
+                  'jclouds.provider=filesystem'
+                  'jclouds.filesystem.basedir=data'
+              ) | Set-Content -Encoding ascii "$s3\s3proxy.conf"
+
+              Start-Process "$env:JAVA_HOME_21_X64\bin\java.exe" `
+                  -ArgumentList '-jar', 's3proxy.jar', '--properties', 's3proxy.conf' -WorkingDirectory $s3 `
+                  -RedirectStandardOutput "$s3\s3proxy.log" -RedirectStandardError "$s3\s3proxy.err"
+
+              $timeEnd = (Get-Date).AddSeconds(60)
+
+              while (-not (Test-NetConnection 127.0.0.1 -Port 9000 -WarningAction SilentlyContinue).TcpTestSucceeded) {
+                  if ((Get-Date) -gt $timeEnd) { Get-Content "$s3\s3proxy.log", "$s3\s3proxy.err"; throw 's3proxy did not start' }
+                  Start-Sleep -Seconds 1
+              }
+
               $param += @{
                   S3Endpoint = '127.0.0.1'; S3Port = 9000; S3Bucket = 'pgbackrest'; S3Key = 'pgbrAccessKey'
                   S3KeySecret = 'pgbrSecretKey123'
