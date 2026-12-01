@@ -250,14 +250,18 @@ src_pgbackrest = [
 ]
 
 # Fork is only available on Posix. On Windows the port supplies Posix semantics (see common/win32/port.h).
+src_pgbackrest_resource = []
+
 if host_machine.system() == 'windows'
     src_pgbackrest += [
         'common/win32/error.c',
         'common/win32/file.c',
         'common/win32/process.c',
         'common/win32/socket.c',
-        import('windows').compile_resources('common/win32/pgbackrest.rc', depend_files: 'common/win32/pgbackrest.manifest'),
     ]
+
+    src_pgbackrest_resource = import('windows').compile_resources(
+        'common/win32/pgbackrest.rc', depend_files: 'common/win32/pgbackrest.manifest')
 else
     src_pgbackrest += ['common/fork.c']
 endif
@@ -265,6 +269,7 @@ endif
 pgbackrest_exe = executable(
     'pgbackrest',
     src_pgbackrest,
+    src_pgbackrest_resource,
     help_auto_c_inc,
     interface_auto_c_inc,
     dependencies: [

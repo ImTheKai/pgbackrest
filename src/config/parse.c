@@ -2789,9 +2789,12 @@ cfgParse(const Storage *const storage, const unsigned int argListSize, const cha
                                     {
                                         strReplaceChr(value, '\\', '/');
 
+                                        // The display value is also normalized since it is passed to other processes, e.g. a
+                                        // remote, which may not interpret \ as a separator
                                         MEM_CONTEXT_BEGIN(config->memContext)
                                         {
                                             configOptionValue->value.string = strDup(value);
+                                            configOptionValue->display = configOptionValue->value.string;
                                         }
                                         MEM_CONTEXT_END();
                                     }
@@ -2805,8 +2808,12 @@ cfgParse(const Storage *const storage, const unsigned int argListSize, const cha
                                             cfgParseOptionKeyIdxName(optionId, optionKeyIdx));
                                     }
 
-                                    // Make sure there are no occurrences of //
+                                    // Make sure there are no occurrences of // (other than the leading // of a Windows UNC path)
+#ifdef _WIN32
+                                    if (strstr(strZ(value) + (strPathIsUncZ(strZ(value)) ? 2 : 0), "//") != NULL)
+#else
                                     if (strstr(strZ(value), "//") != NULL)
+#endif
                                     {
                                         THROW_FMT(
                                             OptionInvalidValueError, "'%s' cannot contain // for '%s' option", strZ(value),

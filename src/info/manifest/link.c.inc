@@ -70,7 +70,7 @@ manifestLinkCheckOne(const Manifest *const this, ManifestLinkCheck *const linkCh
             MEM_CONTEXT_END();
 
             // Check that link destination is not in base data path
-            if (strBeginsWith(path, linkCheck->basePath))
+            if (strPathBeginsWith(path, linkCheck->basePath))
             {
                 THROW_FMT(
                     LinkDestinationError,
@@ -86,7 +86,7 @@ manifestLinkCheckOne(const Manifest *const this, ManifestLinkCheck *const linkCh
                 // If both links are files make sure they don't link to the same file
                 if (target1->file != NULL && link->file != NULL)
                 {
-                    if (strEq(target1->file, link->file))
+                    if (strPathEq(target1->file, link->file))
                     {
                         const ManifestTarget *const target2 = manifestTarget(this, link->targetIdx);
 
@@ -133,7 +133,7 @@ manifestLinkCheckOne(const Manifest *const this, ManifestLinkCheck *const linkCh
                         if (priorLink->file != NULL)
                             continue;
 
-                        if (strBeginsWith(path, priorLink->path))
+                        if (strPathBeginsWith(path, priorLink->path))
                         {
                             const ManifestTarget *const target2 = manifestTarget(this, priorLink->targetIdx);
 
@@ -158,7 +158,7 @@ manifestLinkCheckOne(const Manifest *const this, ManifestLinkCheck *const linkCh
                         if (nextLink->file != NULL)
                             continue;
 
-                        if (strBeginsWith(nextLink->path, path))
+                        if (strPathBeginsWith(nextLink->path, path))
                         {
                             const ManifestTarget *const target2 = manifestTarget(this, nextLink->targetIdx);
 

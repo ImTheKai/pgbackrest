@@ -8,7 +8,10 @@ differential, and incremental backups with parallel processes and encryption, a 
 restore with tablespace remapping and recovery from the archive, delta restore, verify, expire, and stop/start. Data recovered by
 PostgreSQL is compared with the data in the original cluster.
 
-The repository is S3 when -S3Endpoint is given, else a local path. All state is kept in -WorkPath, which is removed first.
+The repository is S3 when -S3Endpoint is given, else a local path (-RepoPath, which may be a UNC path). With -TlsServer the
+repository is accessed through a pgBackRest server (repository host) running on the same system. With -SshHost the repository is
+on a repository host accessed with SSH, which must be configured with the repository (-SshConfig is its configuration file). All
+state is kept in -WorkPath, which is removed first.
 
 .EXAMPLE
 test\windows\integration.ps1 -PgBin 'C:\Program Files\PostgreSQL\18\bin' -WorkPath C:\pgbr-test
@@ -28,7 +31,16 @@ param(
     [string]$S3Region = 'us-east-1',
     [string]$S3Key,
     [string]$S3KeySecret,
-    [string]$S3CaFile
+    [string]$S3CaFile,
+    [string]$RepoPath,                                              # Path of a local repository (default is in -WorkPath)
+    [switch]$TlsServer,                                             # Access the repository through a pgBackRest server
+    [int]$TlsServerPort = 8443,
+    [string]$SshHost,                                               # Access the repository on this host with SSH
+    [int]$SshPort = 22,
+    [string]$SshUser = 'pgbackrest',
+    [string]$SshCmd = 'ssh',                                        # SSH client (cmd-ssh)
+    [string]$SshRemoteCmd = '/usr/bin/pgbackrest',                  # pgBackRest on the repository host
+    [string]$SshConfig = '/etc/pgbackrest/pgbackrest.conf'          # Configuration on the repository host
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,6 +51,8 @@ $Stanza = 'test'
 $Config = "$WorkPath\pgbackrest.conf"
 $Primary = "$WorkPath\primary"
 $Restore = "$WorkPath\restore"
+$ServerConfig = "$WorkPath\pgbackrest-server.conf"
+$Server = $null
 $TestTotal = 0
 
 ####################################################################################################################################
@@ -158,15 +172,72 @@ $repo = if ($S3Endpoint) {
     @("repo1-type=s3", "repo1-path=/$Stanza-$PID", "repo1-s3-bucket=$S3Bucket", "repo1-s3-endpoint=$S3Endpoint",
         "repo1-storage-port=$S3Port", "repo1-s3-region=$S3Region", "repo1-s3-key=$S3Key", "repo1-s3-key-secret=$S3KeySecret",
         "repo1-s3-uri-style=path") + $(if ($S3CaFile) { @("repo1-storage-ca-file=$S3CaFile") } else { @() })
+} elseif ($RepoPath) {
+    # A network share uses the cifs repository type, which does not use links (not all shares support them)
+    @("repo1-path=$RepoPath") + $(if ($RepoPath -match '^(\\\\|//)') { @('repo1-type=cifs') } else { @() })
 } else {
     @("repo1-path=$WorkPath\repo")
+}
+
+$repo = @($repo) + @('repo1-cipher-type=aes-256-cbc', 'repo1-cipher-pass=pgBackRestWindowsTest')
+
+# With a server the repository is configured on the server, which the client connects to with TLS client authentication
+if ($TlsServer) {
+    New-Item -ItemType Directory "$WorkPath\tls" | Out-Null
+    Copy-Item "$PSScriptRoot\..\certificate\pgbackrest-test-*" "$WorkPath\tls"
+
+    @('[global]') + $repo + @(
+        "log-path=$WorkPath\log"
+        "lock-path=$WorkPath\lock-server"
+        'log-level-file=detail'
+        'tls-server-address=127.0.0.1'
+        "tls-server-port=$TlsServerPort"
+        "tls-server-ca-file=$WorkPath\tls\pgbackrest-test-ca.crt"
+        "tls-server-cert-file=$WorkPath\tls\pgbackrest-test-server.crt"
+        "tls-server-key-file=$WorkPath\tls\pgbackrest-test-server.key"
+        "tls-server-auth=pgbackrest-client=$Stanza"
+    ) | Set-Content -Encoding ascii $ServerConfig
+
+    $Server = Start-Process -FilePath $Pgbackrest -ArgumentList "--config=`"$ServerConfig`"", 'server' -NoNewWindow -PassThru `
+        -RedirectStandardOutput "$WorkPath\server.out" -RedirectStandardError "$WorkPath\server.err"
+    $timeEnd = (Get-Date).AddSeconds(30)
+
+    while (-not (Get-NetTCPConnection -LocalPort $TlsServerPort -State Listen -ErrorAction SilentlyContinue)) {
+        if ($Server.HasExited -or (Get-Date) -gt $timeEnd) {
+            Get-Content "$WorkPath\server.out", "$WorkPath\server.err" -ErrorAction SilentlyContinue | Write-Host
+            throw 'pgbackrest server did not start'
+        }
+
+        Start-Sleep -Milliseconds 200
+    }
+
+    # The server reads the configuration given by the client so the client must give the configuration of the server
+    $repo = @(
+        'repo1-host=127.0.0.1'
+        'repo1-host-type=tls'
+        "repo1-host-config=$ServerConfig"
+        "repo1-host-port=$TlsServerPort"
+        "repo1-host-ca-file=$WorkPath\tls\pgbackrest-test-ca.crt"
+        "repo1-host-cert-file=$WorkPath\tls\pgbackrest-test-client.crt"
+        "repo1-host-key-file=$WorkPath\tls\pgbackrest-test-client.key"
+    )
+}
+
+# With SSH the repository host is already configured
+if ($SshHost) {
+    $repo = @(
+        "repo1-host=$SshHost"
+        "repo1-host-port=$SshPort"
+        "repo1-host-user=$SshUser"
+        "repo1-host-cmd=$SshRemoteCmd"
+        "repo1-host-config=$SshConfig"
+        "cmd-ssh=$SshCmd"
+    )
 }
 
 # Backslashes and forward slashes are both used to make sure that either works
 @('[global]') + $repo + @(
     'repo1-retention-full=2'
-    'repo1-cipher-type=aes-256-cbc'
-    'repo1-cipher-pass=pgBackRestWindowsTest'
     "log-path=$WorkPath\log"
     "lock-path=$($WorkPath -replace '\\', '/')/lock"
     "spool-path=$WorkPath\spool"
@@ -311,4 +382,7 @@ finally {
     foreach ($data in $Primary, $Restore) {
         if (Test-Path "$data\postmaster.pid") { & "$PgBin\pg_ctl.exe" -D $data -m fast stop 2>&1 | Out-Null }
     }
+
+    # Processes started by the server for connections end with it
+    if ($Server -ne $null -and -not $Server.HasExited) { Stop-Process -Id $Server.Id -Force }
 }

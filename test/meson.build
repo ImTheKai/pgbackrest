@@ -12,6 +12,29 @@ test(
 )
 
 ####################################################################################################################################
+# Windows port unit test
+####################################################################################################################################
+# The port layer (src/common/win32) can only run on Windows so it is tested by an executable built with the objects of the
+# pgbackrest binary, except main.c, and run on Windows (see windows/unit.c)
+if host_machine.system() == 'windows'
+    unit_src = []
+
+    foreach src : src_pgbackrest
+        if src != 'main.c'
+            unit_src += src
+        endif
+    endforeach
+
+    executable(
+        'test-win32',
+        'windows/unit.c',
+        objects: pgbackrest_exe.extract_objects(unit_src),
+        include_directories: include_directories('../src'),
+        dependencies: [lib_bz2, lib_openssl, lib_lz4, lib_pq, lib_regex, lib_socket, lib_ssh2, lib_xml, lib_z, lib_zstd],
+    )
+endif
+
+####################################################################################################################################
 # Fuzz targets
 ####################################################################################################################################
 # Link each target in fuzz with the objects of the pgbackrest binary, except main.c, and the fuzzing engine. The sources must be

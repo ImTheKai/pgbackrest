@@ -22,6 +22,8 @@ libc >= 1.2.6
 ***********************************************************************************************************************************/
 static volatile sig_atomic_t exitInProgress = false;
 
+#ifndef _WIN32
+
 /***********************************************************************************************************************************
 Return signal names
 ***********************************************************************************************************************************/
@@ -78,6 +80,8 @@ exitOnSignal(const int signalType)
     FUNCTION_TEST_RETURN_VOID();
 }
 
+#endif
+
 /**********************************************************************************************************************************/
 FN_EXTERN void
 exitInit(void)
@@ -87,12 +91,15 @@ exitInit(void)
     // Reset exit in progress in case this process was forked by a process that was exiting
     exitInProgress = false;
 
+    // Windows has no signals so termination is handled by the port (see common/win32/process.c)
+#ifndef _WIN32
     signal(SIGHUP, exitOnSignal);
     signal(SIGINT, exitOnSignal);
     signal(SIGTERM, exitOnSignal);
 
     // Ignore SIGPIPE and check for EPIPE errors on write() instead
     signal(SIGPIPE, SIG_IGN);
+#endif
 
     FUNCTION_LOG_RETURN_VOID();
 }

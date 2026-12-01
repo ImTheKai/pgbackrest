@@ -238,6 +238,38 @@ strPathIsAbsolute(const String *const this)
     return strPathIsAbsoluteZ(strZ(this));
 }
 
+#ifdef _WIN32
+// Is the path a Windows UNC path, e.g. //server/share? The two leading separators are not an empty path component.
+FN_INLINE_ALWAYS bool
+strPathIsUncZ(const char *const path)
+{
+    return (path[0] == '/' || path[0] == '\\') && (path[1] == '/' || path[1] == '\\');
+}
+
+#endif
+
+// Are the paths equal? Windows paths are not case sensitive.
+FN_INLINE_ALWAYS bool
+strPathEq(const String *const this, const String *const compare)
+{
+#ifdef _WIN32
+    return strSize(this) == strSize(compare) && _strnicmp(strZ(this), strZ(compare), strSize(this)) == 0;
+#else
+    return strEq(this, compare);
+#endif
+}
+
+// Does the path begin with the specified path? Windows paths are not case sensitive.
+FN_INLINE_ALWAYS bool
+strPathBeginsWith(const String *const this, const String *const beginsWith)
+{
+#ifdef _WIN32
+    return strSize(this) >= strSize(beginsWith) && _strnicmp(strZ(this), strZ(beginsWith), strSize(beginsWith)) == 0;
+#else
+    return strBeginsWith(this, beginsWith);
+#endif
+}
+
 // Replace a character with another character
 FN_EXTERN String *strReplaceChr(String *this, char find, char replace);
 

@@ -13,11 +13,14 @@ event is only a wake-up signal and resetting it cannot lose a completion.
 #include <build.h>
 
 #include <limits.h>
+#include <stdio.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 
 #include "common/debug.h"
 #include "common/win32/common.h"
+
+#include <sddl.h>
 
 /***********************************************************************************************************************************
 Initialize the C runtime and Winsock for pgBackRest. This runs before main().
@@ -36,6 +39,119 @@ win32InvalidParameter(
     (void)reserved;
 }
 
+/***********************************************************************************************************************************
+Termination
+
+Windows has no signals. A process is asked to terminate by Ctrl+C or closing its console, or by stop --force (kill() below), which
+sets an event named for the process. The process then reports the termination like pgBackRest does on Posix and exits with the same
+code. The cleanup that Posix runs in the signal handler is not needed: the OS releases locks when the process ends and child
+processes end with it (see win32Job()). Running pgBackRest code here would not be safe since it is not on the main thread.
+***********************************************************************************************************************************/
+static noreturn void
+win32Terminate(const int signal)
+{
+    static volatile LONG terminating = 0;
+
+    // Only one thread reports the termination
+    if (InterlockedExchange(&terminating, 1) != 0)
+    {
+        while (true)
+            Sleep(INFINITE);
+    }
+
+    char message[64];
+    const int messageSize = snprintf(
+        message, sizeof(message), "ERROR: [%03d]: terminated on signal [%s]\n", errorTypeCode(&TermError),
+        signal == SIGINT ? "SIGINT" : "SIGTERM");
+    const HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD written;
+
+    if (error != NULL && error != INVALID_HANDLE_VALUE)
+        WriteFile(error, message, (DWORD)messageSize, &written, NULL);
+
+    while (true)
+        TerminateProcess(GetCurrentProcess(), (UINT)errorTypeCode(&TermError));
+}
+
+static BOOL WINAPI
+win32TerminateConsole(const DWORD type)
+{
+    win32Terminate(type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT ? SIGINT : SIGTERM);
+}
+
+static DWORD WINAPI
+win32TerminateWait(void *const event)
+{
+    WaitForSingleObject(event, INFINITE);
+    win32Terminate(SIGTERM);
+}
+
+// Name of the termination event for a process. A global name is visible across sessions, e.g. to a service, but creating one
+// requires a privilege that services and administrators have, so a session local name is the fallback.
+static void
+win32TerminateName(wchar_t *const name, const size_t nameSize, const DWORD pid, const bool global)
+{
+    _snwprintf(name, nameSize, L"%ls\\pgbackrest-terminate-%lu", global ? L"Global" : L"Local", pid);
+}
+
+static void
+win32TerminateInit(void)
+{
+    // SYSTEM, administrators, and the owner of the process may terminate it
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)", SDDL_REVISION_1, &descriptor, NULL))
+    {
+        return;
+    }
+
+    SECURITY_ATTRIBUTES security = {.nLength = sizeof(SECURITY_ATTRIBUTES), .lpSecurityDescriptor = descriptor};
+    wchar_t name[64];
+    HANDLE event = NULL;
+
+    for (unsigned int nameIdx = 0; nameIdx < 2 && event == NULL; nameIdx++)
+    {
+        win32TerminateName(name, sizeof(name) / sizeof(wchar_t), GetCurrentProcessId(), nameIdx == 0);
+        event = CreateEventW(&security, TRUE, FALSE, name);
+    }
+
+    LocalFree(descriptor);
+
+    if (event != NULL)
+    {
+        const HANDLE thread = CreateThread(NULL, 64 * 1024, win32TerminateWait, event, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+
+        if (thread != NULL)
+            CloseHandle(thread);
+    }
+
+    SetConsoleCtrlHandler(win32TerminateConsole, TRUE);
+}
+
+/***********************************************************************************************************************************
+Child processes are in a job that ends them when this process ends, the same way that pipes to them close
+***********************************************************************************************************************************/
+static HANDLE
+win32Job(void)
+{
+    static HANDLE job = NULL;
+
+    if (job == NULL)
+    {
+        job = CreateJobObjectW(NULL, NULL);
+
+        if (job != NULL)
+        {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = {.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
+            SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
+        }
+    }
+
+    return job;
+}
+
+/**********************************************************************************************************************************/
 __attribute__((constructor)) static void
 win32Init(void)
 {
@@ -52,6 +168,8 @@ win32Init(void)
 
     WSADATA wsaData;
     WSAStartup(MAKEWORD(2, 2), &wsaData);
+
+    win32TerminateInit();
 }
 
 /***********************************************************************************************************************************
@@ -457,8 +575,10 @@ win32ProcessSpawn(const char *const *const argv, int *const fdRead, int *const f
         // The child is never given a console window, which would otherwise be created when the parent is a service
         if (fd[0] == -1 || fd[1] == -1 || fd[2] == -1)
             errno = EMFILE;
-        else if (win32ProcessCreate(argv, child, 3, CREATE_NO_WINDOW, NULL, &processInfo))
+        else if (win32ProcessCreate(argv, child, 3, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, &processInfo))
         {
+            AssignProcessToJobObject(win32Job(), processInfo.hProcess);
+            ResumeThread(processInfo.hThread);
             CloseHandle(processInfo.hThread);
 
             pipe->fd = fd[1];
@@ -544,6 +664,112 @@ win32ProcessSpawnDetached(const char *const *const argv)
     CloseHandle(processInfo.hProcess);
 }
 
+/***********************************************************************************************************************************
+Server connections. Windows has no fork() so the server starts a process for each connection and passes the socket to it. The
+socket is duplicated for the process and the information it needs to use the socket is written to its stdin.
+***********************************************************************************************************************************/
+#define WIN32_SERVER_SOCKET_ENV                                     L"PGBR_SERVER_SOCKET"
+
+FN_EXTERN pid_t
+win32ServerSpawn(const char *const *const argv, const int fd)
+{
+    HANDLE parent = INVALID_HANDLE_VALUE;
+    HANDLE child[3] = {INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE};
+    SECURITY_ATTRIBUTES inherit = {.nLength = sizeof(SECURITY_ATTRIBUTES), .bInheritHandle = TRUE};
+    PROCESS_INFORMATION processInfo;
+    pid_t result = -1;
+
+    // The process logs to the log file so stdout and stderr are not needed
+    child[1] = child[2] = CreateFileW(
+        L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, NULL);
+
+    if (child[1] == INVALID_HANDLE_VALUE || !win32PipeCreate(&parent, &child[0], false, false))
+        win32Error();
+    else
+    {
+        // The environment tells the process that it is serving a connection
+        SetEnvironmentVariableW(WIN32_SERVER_SOCKET_ENV, L"1");
+
+        // The process inherits stdin and NUL, which is both stdout and stderr
+        HANDLE handleStd[3] = {child[0], child[1], child[2]};
+
+        if (win32ProcessCreate(argv, handleStd, 2, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, &processInfo))
+        {
+            WSAPROTOCOL_INFOW info;
+            DWORD written;
+
+            AssignProcessToJobObject(win32Job(), processInfo.hProcess);
+
+            if (WSADuplicateSocketW((SOCKET)fd, processInfo.dwProcessId, &info) != 0 ||
+                !WriteFile(parent, &info, sizeof(info), &written, NULL))
+            {
+                win32ErrorSet(GetLastError() == ERROR_SUCCESS ? (unsigned long)WSAGetLastError() : GetLastError());
+                TerminateProcess(processInfo.hProcess, 1);
+            }
+            else
+            {
+                ResumeThread(processInfo.hThread);
+                result = (pid_t)processInfo.dwProcessId;
+            }
+
+            CloseHandle(processInfo.hThread);
+            CloseHandle(processInfo.hProcess);
+        }
+
+        SetEnvironmentVariableW(WIN32_SERVER_SOCKET_ENV, NULL);
+    }
+
+    const int errNo = errno;
+
+    if (parent != INVALID_HANDLE_VALUE)
+        CloseHandle(parent);
+
+    if (child[0] != INVALID_HANDLE_VALUE)
+        CloseHandle(child[0]);
+
+    if (child[1] != INVALID_HANDLE_VALUE)
+        CloseHandle(child[1]);
+
+    errno = errNo;
+
+    return result;
+}
+
+FN_EXTERN int
+win32ServerSocket(void)
+{
+    if (GetEnvironmentVariableW(WIN32_SERVER_SOCKET_ENV, NULL, 0) == 0)
+        return -1;
+
+    // Processes started from this one are not serving a connection
+    SetEnvironmentVariableW(WIN32_SERVER_SOCKET_ENV, NULL);
+
+    WSAPROTOCOL_INFOW info;
+    DWORD total = 0;
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+
+    while (total < sizeof(info))
+    {
+        DWORD size;
+
+        if (!ReadFile(input, (unsigned char *)&info + total, (DWORD)sizeof(info) - total, &size, NULL) || size == 0)
+            return win32Error();
+
+        total += size;
+    }
+
+    const SOCKET result = WSASocketW(
+        FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, &info, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+
+    if (result == INVALID_SOCKET)
+    {
+        win32ErrorSet((unsigned long)WSAGetLastError());
+        return -1;
+    }
+
+    return (int)result;
+}
+
 /**********************************************************************************************************************************/
 FN_EXTERN pid_t
 win32Waitpid(const pid_t pid, int *const status, const int options)
@@ -578,11 +804,31 @@ win32Waitpid(const pid_t pid, int *const status, const int options)
 }
 
 /***********************************************************************************************************************************
-Windows has no signals so any signal other than 0 (check that the process exists) terminates the process
+Ask a process to terminate (see win32Terminate()) or check that it exists when the signal is 0. A process without a termination
+event, which should not happen for pgBackRest, is terminated immediately.
 ***********************************************************************************************************************************/
 FN_EXTERN int
 win32Kill(const pid_t pid, const int signal)
 {
+    if (signal != 0)
+    {
+        wchar_t name[64];
+
+        for (unsigned int nameIdx = 0; nameIdx < 2; nameIdx++)
+        {
+            win32TerminateName(name, sizeof(name) / sizeof(wchar_t), (DWORD)pid, nameIdx == 0);
+            const HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+
+            if (event != NULL)
+            {
+                const BOOL result = SetEvent(event);
+                CloseHandle(event);
+
+                return result ? 0 : win32Error();
+            }
+        }
+    }
+
     const HANDLE handle = OpenProcess(
         signal == 0 ? PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE : PROCESS_TERMINATE, FALSE, (DWORD)pid);
 
@@ -602,7 +848,7 @@ win32Kill(const pid_t pid, const int signal)
             result = -1;
         }
     }
-    else if (!TerminateProcess(handle, 128 + (UINT)signal))
+    else if (!TerminateProcess(handle, (UINT)errorTypeCode(&TermError)))
         result = win32Error();
 
     CloseHandle(handle);

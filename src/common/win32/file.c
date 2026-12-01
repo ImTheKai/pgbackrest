@@ -752,7 +752,21 @@ win32Mkdir(const char *const path, const mode_t mode)
     if (pathW == NULL)
         return -1;
 
-    const int result = CreateDirectoryW(pathW, NULL) ? 0 : win32Error();
+    int result = CreateDirectoryW(pathW, NULL) ? 0 : win32Error();
+
+    // The root of a UNC share, e.g. \\server\share, cannot be created but exists when it can be accessed
+    if (result == -1 && errno != EEXIST && pathW[0] == L'\\' && pathW[1] == L'\\' && pathW[2] != L'?')
+    {
+        const wchar_t *const share = wcschr(pathW + 2, L'\\');
+
+        if (share != NULL && share[1] != L'\0' && wcschr(share + 1, L'\\') == NULL)
+        {
+            const DWORD attribute = GetFileAttributesW(pathW);
+
+            if (attribute != INVALID_FILE_ATTRIBUTES && (attribute & FILE_ATTRIBUTE_DIRECTORY))
+                errno = EEXIST;
+        }
+    }
 
     free(pathW);
 
@@ -863,20 +877,32 @@ win32Fsync(const int fd)
     if (FlushFileBuffers(handle))
         return 0;
 
-    // Paths are opened read-only, which cannot be flushed, so reopen with write access to flush the metadata of the path. Without
+    // Paths are opened read-only, which cannot be flushed, so open the path again with write access to flush its metadata. Without
     // write access there is nothing more to do (PostgreSQL also ignores this case on Windows).
     BY_HANDLE_FILE_INFORMATION info;
+    wchar_t path[32768];
 
     if (!GetFileInformationByHandle(handle, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
         return win32Error();
 
-    const HANDLE handleWrite = ReOpenFile(
-        handle, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_FLAG_BACKUP_SEMANTICS);
+    const DWORD pathSize = GetFinalPathNameByHandleW(handle, path, sizeof(path) / sizeof(wchar_t), FILE_NAME_NORMALIZED);
+
+    if (pathSize == 0 || pathSize >= sizeof(path) / sizeof(wchar_t))
+        return win32Error();
+
+    const HANDLE handleWrite = CreateFileW(
+        path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL);
 
     if (handleWrite == INVALID_HANDLE_VALUE)
         return GetLastError() == ERROR_ACCESS_DENIED ? 0 : win32Error();
 
-    const int result = FlushFileBuffers(handleWrite) ? 0 : win32Error();
+    // Some file systems, e.g. network shares, do not support flushing a path
+    int result = 0;
+
+    if (!FlushFileBuffers(handleWrite) && GetLastError() != ERROR_INVALID_FUNCTION && GetLastError() != ERROR_NOT_SUPPORTED)
+        result = win32Error();
+
     CloseHandle(handleWrite);
 
     return result;

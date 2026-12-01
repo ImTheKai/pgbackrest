@@ -644,7 +644,14 @@ protocolRemoteParamSsh(const ProtocolStorageType protocolStorageType, const unsi
         // Add remote command and parameters
         StringList *const paramList = protocolRemoteParam(protocolStorageType, hostIdx);
 
-        strLstInsert(paramList, 0, cfgOptionIdxStr(isRepo ? cfgOptRepoHostCmd : cfgOptPgHostCmd, hostIdx));
+        const String *const cmd = cfgOptionIdxStr(isRepo ? cfgOptRepoHostCmd : cfgOptPgHostCmd, hostIdx);
+
+#ifdef _WIN32
+        // Quote the command when it contains spaces, e.g. C:\Program Files\pgBackRest\pgbackrest.exe, as the options are quoted
+        strLstInsert(paramList, 0, strchr(strZ(cmd), ' ') != NULL ? strNewFmt("\"%s\"", strZ(cmd)) : cmd);
+#else
+        strLstInsert(paramList, 0, cmd);
+#endif
         strLstAdd(result, strLstJoin(paramList, " "));
     }
     MEM_CONTEXT_TEMP_END();

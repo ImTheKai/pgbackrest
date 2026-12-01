@@ -627,6 +627,15 @@ restoreCleanBuild(const Manifest *const manifest, const String *const rootReplac
             {
                 LOG_DETAIL_FMT("create symlink '%s' to '%s'", strZ(pgPath), strZ(link->destination));
 
+#ifdef _WIN32
+                // Windows creates links to files differently than links to paths so create a missing file before linking to it. The
+                // file is written when it is restored.
+                const String *const destination = strPathAbsolute(link->destination, strPath(pgPath));
+
+                if (!storageExistsP(storageLocal(), destination))
+                    storagePutP(storageNewWriteP(storageLocalWrite(), destination, .noCreatePath = true), NULL);
+#endif
+
                 storageLinkCreateP(storagePgWrite(), link->destination, pgPath);
                 restoreCleanOwnership(
                     pgPath, link->user, rootReplaceUser, link->group, rootReplaceGroup, userId(), groupId(), true);

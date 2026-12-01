@@ -198,6 +198,11 @@ FN_EXTERN pid_t win32ProcessSpawn(const char *const *argv, int *fdRead, int *fdW
 // Start a process that runs independently of this one (the equivalent of a double fork() on Posix)
 FN_EXTERN void win32ProcessSpawnDetached(const char *const *argv);
 
+// Start a server process for a connection and serve a connection passed to this process (returns -1 when there is none). Windows
+// has no fork() so the server passes each connection to a new process.
+FN_EXTERN pid_t win32ServerSpawn(const char *const *argv, int fd);
+FN_EXTERN int win32ServerSocket(void);
+
 // waitpid() for processes started with win32ProcessSpawn() (see common/win32/include/sys/wait.h)
 FN_EXTERN pid_t win32Waitpid(pid_t pid, int *status, int options);
 

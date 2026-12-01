@@ -1,9 +1,10 @@
 # Build pgBackRest for Windows and test it on Windows.
 #
 # The binary and MSI are cross compiled on Linux (see build/windows/build.sh) and uploaded as artifacts so they can be
-# downloaded for testing. The MSI is then installed on a Windows runner and the installed binary is tested end to end against
-# the PostgreSQL that is preinstalled on the runner, with a local repository and with an S3 repository (s3proxy). The debug
-# build, which has assertions and memory checks enabled, is tested the same way.
+# downloaded for testing. On a Windows runner the Windows port unit test is run, then the MSI is installed and the installed binary
+# is tested end to end against the PostgreSQL that is preinstalled on the runner with each kind of repository: local, S3
+# (s3proxy), a network share, a pgBackRest server (TLS repository host), and a repository host accessed with SSH. The debug build,
+# which has assertions and memory checks enabled, is tested the same way.
 name: windows
 
 on: workflow_call
@@ -55,6 +56,12 @@ jobs:
             repo: s3
           - type: debug
             repo: posix
+          - type: release
+            repo: unc
+          - type: release
+            repo: tls
+          - type: release
+            repo: ssh
 
     # Windows PowerShell is used since it is what is available on every Windows installation
     defaults:
@@ -72,6 +79,11 @@ jobs:
         with:
           name: pgbackrest-windows-${{matrix.type}}
           path: out
+
+      - name: Unit Test
+        run: |
+          & out\test\test-win32.exe "$env:RUNNER_TEMP\unit"
+          if ($LASTEXITCODE -ne 0) { throw 'unit test failed' }
 
       - name: Install MSI
         run: |
@@ -147,6 +159,54 @@ jobs:
                   S3Endpoint = '127.0.0.1'; S3Port = 9000; S3Bucket = 'pgbackrest'; S3Key = 'pgbrAccessKey'
                   S3KeySecret = 'pgbrSecretKey123'
                   S3CaFile = "$env:GITHUB_WORKSPACE\pgbackrest\test\certificate\pgbackrest-test-ca.crt"
+              }
+          }
+
+          # Repository on a network share. The path is shared with the current user, which PostgreSQL runs as (without
+          # administrative rights).
+          if ('${{matrix.repo}}' -eq 'unc') {
+              $share = "$env:RUNNER_TEMP\share"
+              New-Item -ItemType Directory -Force $share | Out-Null
+              & icacls.exe $share /grant "$([Security.Principal.WindowsIdentity]::GetCurrent().Name):(OI)(CI)F" /Q | Out-Null
+              New-SmbShare -Name pgbrtest -Path $share -FullAccess Everyone | Out-Null
+              $param += @{RepoPath = '\\localhost\pgbrtest\repo'}
+          }
+
+          # Repository on a pgBackRest server
+          if ('${{matrix.repo}}' -eq 'tls') {
+              $param += @{TlsServer = $true}
+          }
+
+          # Repository on a repository host accessed with SSH. The repository host is this system with the OpenSSH server and the
+          # installed pgBackRest, whose path has a space.
+          if ('${{matrix.repo}}' -eq 'ssh') {
+              Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+              Start-Service sshd
+
+              $ssh = "$env:USERPROFILE\.ssh"
+              New-Item -ItemType Directory -Force $ssh | Out-Null
+              & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -q -t ed25519 -N '""' -f "$ssh\id_ed25519"
+              "Host 127.0.0.1`n    StrictHostKeyChecking no`n    UserKnownHostsFile NUL" | Set-Content -Encoding ascii "$ssh\config"
+
+              # Keys of administrators are in a file only administrators can access
+              $keys = "$env:ProgramData\ssh\administrators_authorized_keys"
+              Get-Content "$ssh\id_ed25519.pub" | Set-Content -Encoding ascii $keys
+              & icacls.exe $keys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' /Q | Out-Null
+
+              $repoHost = "$env:RUNNER_TEMP\repo-host"
+              New-Item -ItemType Directory -Force $repoHost | Out-Null
+              @(
+                  '[global]'
+                  "repo1-path=$repoHost\repo"
+                  'repo1-cipher-type=aes-256-cbc'
+                  'repo1-cipher-pass=pgBackRestWindowsTest'
+                  "log-path=$repoHost"
+                  "lock-path=$repoHost\lock"
+              ) | Set-Content -Encoding ascii "$repoHost\pgbackrest.conf"
+
+              $param += @{
+                  SshHost = '127.0.0.1'; SshUser = $env:USERNAME; SshCmd = "$env:WINDIR\System32\OpenSSH\ssh.exe"
+                  SshRemoteCmd = "$env:ProgramFiles\pgBackRest\bin\pgbackrest.exe"; SshConfig = "$repoHost\pgbackrest.conf"
               }
           }
 

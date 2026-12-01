@@ -630,7 +630,7 @@ storagePath(const Storage *const this, const String *pathExp, const StoragePathP
             if (!strEqZ(this->path, "/"))
             {
                 if (!param.noEnforce &&
-                    (!strBeginsWith(pathExp, this->path) ||
+                    (!strPathBeginsWith(pathExp, this->path) ||
                      !(strSize(pathExp) == strSize(this->path) || *(strZ(pathExp) + strSize(this->path)) == '/')))
                 {
                     THROW_FMT(AssertError, "absolute path '%s' is not in base path '%s'", strZ(pathExp), strZ(this->path));

@@ -883,9 +883,9 @@ strPathAbsolute(const String *const this, const String *const base)
 
                 if (strEq(pathPart, DOTDOT_STR))
                 {
-                    // The root cannot be removed (on Windows the root is a drive, e.g. C:)
+                    // The root cannot be removed (on Windows the root is a drive, e.g. C:, or a UNC share, e.g. //server/share)
 #ifdef _WIN32
-                    if (strLstSize(baseList) == 1)
+                    if (strLstSize(baseList) == (strPathIsUncZ(strZ(base)) ? 4 : 1))
 #else
                     if (strSize(strLstGet(baseList, strLstSize(baseList) - 1)) == 0)
 #endif
@@ -911,8 +911,12 @@ strPathAbsolute(const String *const this, const String *const base)
         MEM_CONTEXT_TEMP_END();
     }
 
-    // There should not be any stray .. or // in the final result
+    // There should not be any stray .. or // in the final result (other than the leading // of a Windows UNC path)
+#ifdef _WIN32
+    if (strstr(strZ(result), "/..") != NULL || strstr(strZ(result) + (strPathIsUncZ(strZ(result)) ? 2 : 0), "//") != NULL)
+#else
     if (strstr(strZ(result), "/..") != NULL || strstr(strZ(result), "//") != NULL)
+#endif
         THROW_FMT(AssertError, "result path '%s' is not absolute", strZ(result));
 
     FUNCTION_TEST_RETURN(STRING, result);
