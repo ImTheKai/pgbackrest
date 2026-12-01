@@ -140,6 +140,11 @@ if (Test-Path $WorkPath) {
 New-Item -ItemType Directory -Force "$WorkPath\ts1", "$WorkPath\ts1-restore", "$WorkPath\log", "$WorkPath\lock", "$WorkPath\spool" |
     Out-Null
 
+# When run as an administrator, paths are owned by the Administrators group, which PostgreSQL cannot use since it drops
+# administrative rights. Give the current user full control so PostgreSQL can create the tablespace.
+& icacls.exe $WorkPath /grant "$([Security.Principal.WindowsIdentity]::GetCurrent().Name):(OI)(CI)F" /T /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "unable to set permissions on $WorkPath" }
+
 $repo = if ($S3Endpoint) {
     @("repo1-type=s3", "repo1-path=/$Stanza-$PID", "repo1-s3-bucket=$S3Bucket", "repo1-s3-endpoint=$S3Endpoint",
         "repo1-storage-port=$S3Port", "repo1-s3-region=$S3Region", "repo1-s3-key=$S3Key", "repo1-s3-key-secret=$S3KeySecret",
