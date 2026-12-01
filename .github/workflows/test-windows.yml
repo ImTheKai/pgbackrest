@@ -85,7 +85,9 @@ jobs:
           # Check the binary, the system path, and the paths in ProgramData
           $bin = "$env:ProgramFiles\pgBackRest\bin"
 
-          if (-not ([Environment]::GetEnvironmentVariable('PATH', 'Machine') -split ';' -contains $bin)) {
+          $path = [Environment]::GetEnvironmentVariable('PATH', 'Machine') -split ';' | ForEach-Object {$_.TrimEnd('\')}
+
+          if (-not ($path -contains $bin)) {
               throw "$bin is not in the system path"
           }
 

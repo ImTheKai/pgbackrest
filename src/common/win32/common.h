@@ -6,8 +6,8 @@ Internal to common/win32. Unlike port.h this header includes windows.h.
 #ifndef COMMON_WIN32_COMMON_H
 #define COMMON_WIN32_COMMON_H
 
-#include <winsock2.h>
 #include <windows.h>
+#include <winsock2.h>
 
 /***********************************************************************************************************************************
 Convert a UTF-8 path to a UTF-16 path for the wide Windows API. Separators are converted to \ and long absolute paths are given the

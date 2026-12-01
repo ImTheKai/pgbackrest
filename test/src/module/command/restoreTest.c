@@ -1692,18 +1692,18 @@ testRun(void)
             "restore_command invokes /usr/local/bin/pg_wrapper.sh per --cmd option");
 
         // -------------------------------------------------------------------------------------------------------------------------
-        TEST_TITLE("cmd with spaces and backslashes is quoted and escaped");
+        TEST_TITLE("cmd with arguments is not quoted and backslashes are escaped");
 
         argList = strLstDup(argBaseList);
-        hrnCfgArgRawZ(argList, cfgOptCmd, "C:\\Program Files\\pgBackRest\\pgbackrest.exe");
+        hrnCfgArgRawZ(argList, cfgOptCmd, "/usr/local/bin/pg_wrapper.sh --path=a\\b");
         HRN_CFG_LOAD(cfgCmdRestore, argList);
 
         TEST_RESULT_STR_Z(
             restoreRecoveryConf(PG_VERSION_18, restoreLabel),
             RECOVERY_SETTING_HEADER
-            "restore_command = '\"C:\\\\Program Files\\\\pgBackRest\\\\pgbackrest.exe\" --beta --lock-path=" HRN_PATH "/lock"
+            "restore_command = '/usr/local/bin/pg_wrapper.sh --path=a\\\\b --beta --lock-path=" HRN_PATH "/lock"
             " --log-path=" HRN_PATH " --pg1-path=/pg --repo1-path=/repo --stanza=test1 archive-get %f \"%p\"'\n",
-            "restore_command quotes cmd and escapes backslashes");
+            "restore_command escapes backslashes");
 
         // -------------------------------------------------------------------------------------------------------------------------
         TEST_TITLE("override restore_command");

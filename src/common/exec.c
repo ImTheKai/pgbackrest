@@ -45,6 +45,7 @@ struct Exec
 };
 
 #ifndef _WIN32
+
 /***********************************************************************************************************************************
 Macro to close file descriptors after dup2() in the child process
 

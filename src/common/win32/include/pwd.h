@@ -11,7 +11,18 @@ struct passwd
     uid_t pw_uid;
 };
 
-FN_INLINE_ALWAYS struct passwd *getpwuid(const uid_t uid) {(void)uid; return NULL;}
-FN_INLINE_ALWAYS struct passwd *getpwnam(const char *const name) {(void)name; return NULL;}
+FN_INLINE_ALWAYS struct passwd *
+getpwuid(const uid_t uid)
+{
+    (void)uid;
+    return NULL;
+}
+
+FN_INLINE_ALWAYS struct passwd *
+getpwnam(const char *const name)
+{
+    (void)name;
+    return NULL;
+}
 
 #endif

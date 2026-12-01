@@ -610,7 +610,7 @@ storagePath(const Storage *const this, const String *pathExp, const StoragePathP
 #ifdef _WIN32
     // Windows paths, e.g. from options that are not path type, may use \ as a separator
     String *const pathExpWin32 = pathExp != NULL && strchr(strZ(pathExp), '\\') != NULL ?
-        strReplaceChr(strDup(pathExp), '\\', '/') : NULL;
+                                     strReplaceChr(strDup(pathExp), '\\', '/') : NULL;
 
     if (pathExpWin32 != NULL)
         pathExp = pathExpWin32;

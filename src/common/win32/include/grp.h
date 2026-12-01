@@ -10,7 +10,18 @@ struct group
     gid_t gr_gid;
 };
 
-FN_INLINE_ALWAYS struct group *getgrgid(const gid_t gid) {(void)gid; return NULL;}
-FN_INLINE_ALWAYS struct group *getgrnam(const char *const name) {(void)name; return NULL;}
+FN_INLINE_ALWAYS struct group *
+getgrgid(const gid_t gid)
+{
+    (void)gid;
+    return NULL;
+}
+
+FN_INLINE_ALWAYS struct group *
+getgrnam(const char *const name)
+{
+    (void)name;
+    return NULL;
+}
 
 #endif

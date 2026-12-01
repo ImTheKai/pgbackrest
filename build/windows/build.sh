@@ -50,6 +50,12 @@ docker run --rm -u "$(id -u):$(id -g)" -e PYTHONDONTWRITEBYTECODE=1 -v "${REPO_P
         wixl -a x64 -D Version=${VERSION} -D VersionFull=${VERSION_FULL} -D BinPath=/out -D SourcePath=/repo \
             -o /out/pgbackrest-${VERSION_FULL}-x64.msi /repo/build/windows/pgbackrest.wxs
 
+        # wixl omits the flag that removes the path entry on uninstall (- in the Environment table name) so add it
+        cd /tmp && msiinfo export /out/pgbackrest-${VERSION_FULL}-x64.msi Environment > Environment.idt
+        sed -i 's/\t=\*PATH\t/\t=-*PATH\t/' Environment.idt
+        grep -q '=-\*PATH' Environment.idt
+        msibuild /out/pgbackrest-${VERSION_FULL}-x64.msi -i Environment.idt
+
         cd /out && sha256sum pgbackrest.exe pgbackrest-${VERSION_FULL}-x64.msi > SHA256SUMS
     "
 

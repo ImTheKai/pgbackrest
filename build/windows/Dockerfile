@@ -48,7 +48,8 @@ RUN SYSROOT=/opt/llvm-mingw/x86_64-w64-mingw32 && mkdir /tmp/msys2 && cd /tmp/ms
         file="mingw-w64-clang-x86_64-${package%%:*}-any.pkg.tar.zst" \
         && curl -sSfLO "https://repo.msys2.org/mingw/clang64/${file}" \
         && echo "${package##*:}  ${file}" | sha256sum -c - \
-        && tar --zstd -xf "${file}" clang64/include clang64/lib; \
+        && tar --zstd -xf "${file}" clang64/include clang64/lib \
+        || exit 1; \
     done \
     && cp -a clang64/include/. ${SYSROOT}/include/ && cp -a clang64/lib/*.a ${SYSROOT}/lib/ \
     && mkdir -p ${SYSROOT}/lib/pkgconfig && cp -a clang64/lib/pkgconfig/. ${SYSROOT}/lib/pkgconfig/ \

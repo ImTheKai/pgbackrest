@@ -25,6 +25,7 @@ This header must not include windows.h since many of the macros it defines confl
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
+#include <limits.h>
 #include <process.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -45,8 +46,17 @@ typedef unsigned int gid_t;
 
 #define WIN32_ID                                                    1
 
-FN_INLINE_ALWAYS uid_t getuid(void) {return WIN32_ID;}
-FN_INLINE_ALWAYS gid_t getgid(void) {return WIN32_ID;}
+FN_INLINE_ALWAYS uid_t
+getuid(void)
+{
+    return WIN32_ID;
+}
+
+FN_INLINE_ALWAYS gid_t
+getgid(void)
+{
+    return WIN32_ID;
+}
 
 /***********************************************************************************************************************************
 Process ids are int as on Posix. The C runtime uses a 64-bit type but Windows process ids are 32-bit.
@@ -57,6 +67,10 @@ Process ids are int as on Posix. The C runtime uses a 64-bit type but Windows pr
 File types and modes. Windows has no permission bits so stat() reports the modes PostgreSQL uses, i.e. 0700 for paths and 0600 for
 files (0400 when read-only). Links are junctions or symbolic links.
 ***********************************************************************************************************************************/
+// The C runtime limits paths to MAX_PATH but long paths are supported (see common/win32/file.c)
+#undef PATH_MAX
+#define PATH_MAX                                                    (4 * 1024)
+
 #define S_IFLNK                                                     0xA000
 #define S_ISLNK(mode)                                               (((mode) & S_IFMT) == S_IFLNK)
 

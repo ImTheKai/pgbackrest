@@ -73,3 +73,8 @@ test\windows\integration.ps1 -PgBin 'C:\Program Files\PostgreSQL\18\bin' -WorkPa
 - File ownership is not recorded or restored (Windows has no Posix users and groups). Restore warns that the unknown owner is mapped
   to the current user, which is expected.
 - `stop --force` terminates running processes immediately rather than signaling them.
+- UNC paths (`\\server\share`) are not accepted for path options. Use a local path or an object store repository.
+- Links to files (e.g. a linked `postgresql.conf`) are restored as symbolic links, which require Developer Mode or the "Create
+  symbolic links" privilege, and the link target must exist before the restore. Links to paths (tablespaces, `pg_wal`) are
+  junctions and have no such requirement.
+- Path comparisons for link remapping are case sensitive, so remapped paths should be given with the same case as the cluster.

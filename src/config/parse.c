@@ -1002,6 +1002,7 @@ cfgParseOptionValuePack(
 }
 
 #ifdef _WIN32
+
 /***********************************************************************************************************************************
 Default paths in /tmp, /var/log, and /var/spool do not exist on Windows so they are relocated to the configuration path, e.g.
 C:/ProgramData/pgBackRest/log. The repository path is not relocated since it is also used as a prefix for object stores.

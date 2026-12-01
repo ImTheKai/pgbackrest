@@ -83,23 +83,18 @@ FN_EXTERN wchar_t *
 win32PathW(const char *const path)
 {
     const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    wchar_t *const pathW = size == 0 ? NULL : malloc((size_t)size * sizeof(wchar_t));
 
-    if (size == 0)
+    if (pathW == NULL)
     {
-        win32Error();
+        if (size == 0)
+            win32Error();
+        else
+            errno = ENOMEM;
+
         return NULL;
     }
 
-    // Allocate room for the long path prefix (UNC paths replace the two leading separators so no more is needed)
-    wchar_t *const result = malloc(((size_t)size + WIN32_PATH_PREFIX_SIZE + 2) * sizeof(wchar_t));
-
-    if (result == NULL)
-    {
-        errno = ENOMEM;
-        return NULL;
-    }
-
-    wchar_t *const pathW = result + WIN32_PATH_PREFIX_SIZE + 2;
     MultiByteToWideChar(CP_UTF8, 0, path, -1, pathW, size);
 
     for (wchar_t *pathChar = pathW; *pathChar != L'\0'; pathChar++)
@@ -108,22 +103,38 @@ win32PathW(const char *const path)
             *pathChar = L'\\';
     }
 
-    // Long absolute paths need a prefix to exceed MAX_PATH. The prefix disables path normalization, which is not needed since
-    // pgBackRest paths are already normalized.
-    const size_t pathSize = (size_t)size - 1;
+    // Short paths and paths that are not absolute drive or UNC paths are used as is
+    const bool drive = iswalpha(pathW[0]) && pathW[1] == L':' && pathW[2] == L'\\';
+    const bool unc = pathW[0] == L'\\' && pathW[1] == L'\\' && pathW[2] != L'?' && pathW[2] != L'.';
 
-    if (pathSize >= WIN32_PATH_LONG_SIZE && iswalpha(pathW[0]) && pathW[1] == L':' && pathW[2] == L'\\')
+    if ((size_t)size - 1 < WIN32_PATH_LONG_SIZE || (!drive && !unc))
+        return pathW;
+
+    // Long paths need the \\?\ prefix, which disables normalization, so normalize first (e.g. resolve ..)
+    const DWORD fullSize = GetFullPathNameW(pathW, 0, NULL, NULL);
+    wchar_t *const result = fullSize == 0 ? NULL : malloc((fullSize + WIN32_PATH_PREFIX_SIZE + 3) * sizeof(wchar_t));
+
+    if (result == NULL)
     {
-        memcpy(result, WIN32_PATH_LONG_PREFIX, WIN32_PATH_PREFIX_SIZE * sizeof(wchar_t));
-        memmove(result + WIN32_PATH_PREFIX_SIZE, pathW, (pathSize + 1) * sizeof(wchar_t));
-    }
-    else if (pathSize >= WIN32_PATH_LONG_SIZE && pathW[0] == L'\\' && pathW[1] == L'\\' && pathW[2] != L'?')
-    {
-        memcpy(result, WIN32_PATH_LONG_PREFIX L"UNC", (WIN32_PATH_PREFIX_SIZE + 3) * sizeof(wchar_t));
-        memmove(result + WIN32_PATH_PREFIX_SIZE + 3, pathW + 1, pathSize * sizeof(wchar_t));
+        if (fullSize == 0)
+            win32Error();
+        else
+            errno = ENOMEM;
     }
     else
-        memmove(result, pathW, (pathSize + 1) * sizeof(wchar_t));
+    {
+        // A UNC path \\server\share becomes \\?\UNC\server\share. The path is written over the last character of the prefix to drop
+        // one of its leading separators, so that character is restored afterwards.
+        const size_t prefixSize = unc ? WIN32_PATH_PREFIX_SIZE + 3 : WIN32_PATH_PREFIX_SIZE;
+
+        memcpy(result, unc ? WIN32_PATH_LONG_PREFIX L"UNC" : WIN32_PATH_LONG_PREFIX, prefixSize * sizeof(wchar_t));
+        GetFullPathNameW(pathW, fullSize, result + prefixSize - (unc ? 1 : 0), NULL);
+
+        if (unc)
+            result[prefixSize - 1] = L'C';
+    }
+
+    free(pathW);
 
     return result;
 }
@@ -393,12 +404,21 @@ win32Readlink(const char *const path, char *const buffer, const size_t size)
     {
         // Get the target, which is stored without a terminator. Absolute targets are NT paths, e.g. \??\C:\path.
         const bool mountPoint = data->tag == IO_REPARSE_TAG_MOUNT_POINT;
-        const WCHAR *target =
-            mountPoint ?
-                data->mountPoint.pathBuffer + data->mountPoint.substituteNameOffset / sizeof(WCHAR) :
-                data->symbolicLink.pathBuffer + data->symbolicLink.substituteNameOffset / sizeof(WCHAR);
-        size_t targetSize =
-            (mountPoint ? data->mountPoint.substituteNameSize : data->symbolicLink.substituteNameSize) / sizeof(WCHAR);
+        const size_t bufferOffset =
+            mountPoint ? offsetof(Win32ReparseData, mountPoint.pathBuffer) : offsetof(Win32ReparseData, symbolicLink.pathBuffer);
+        const size_t nameOffset = mountPoint ? data->mountPoint.substituteNameOffset : data->symbolicLink.substituteNameOffset;
+        const size_t nameSize = mountPoint ? data->mountPoint.substituteNameSize : data->symbolicLink.substituteNameSize;
+
+        // The name must be within the data returned
+        if (dataSize < bufferOffset || nameOffset % sizeof(WCHAR) != 0 || nameSize % sizeof(WCHAR) != 0 ||
+            nameOffset + nameSize > dataSize - bufferOffset)
+        {
+            errno = EINVAL;
+            goto win32ReadlinkEnd;
+        }
+
+        const WCHAR *target = (const WCHAR *)((const unsigned char *)data + bufferOffset + nameOffset);
+        size_t targetSize = nameSize / sizeof(WCHAR);
 
         if (targetSize >= WIN32_PATH_PREFIX_SIZE && wcsncmp(target, WIN32_PATH_NT_PREFIX, WIN32_PATH_PREFIX_SIZE) == 0)
         {
@@ -439,6 +459,7 @@ win32Readlink(const char *const path, char *const buffer, const size_t size)
         }
     }
 
+win32ReadlinkEnd:
     free(data);
     CloseHandle(handle);
 
@@ -839,18 +860,26 @@ win32Fsync(const int fd)
     if (handle == INVALID_HANDLE_VALUE)
         return -1;
 
-    if (!FlushFileBuffers(handle))
-    {
-        // Paths cannot be flushed without write access but there is nothing to do since NTFS journals metadata
-        BY_HANDLE_FILE_INFORMATION info;
+    if (FlushFileBuffers(handle))
+        return 0;
 
-        if (GetFileInformationByHandle(handle, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-            return 0;
+    // Paths are opened read-only, which cannot be flushed, so reopen with write access to flush the metadata of the path. Without
+    // write access there is nothing more to do (PostgreSQL also ignores this case on Windows).
+    BY_HANDLE_FILE_INFORMATION info;
 
+    if (!GetFileInformationByHandle(handle, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
         return win32Error();
-    }
 
-    return 0;
+    const HANDLE handleWrite = ReOpenFile(
+        handle, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_FLAG_BACKUP_SEMANTICS);
+
+    if (handleWrite == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_ACCESS_DENIED ? 0 : win32Error();
+
+    const int result = FlushFileBuffers(handleWrite) ? 0 : win32Error();
+    CloseHandle(handleWrite);
+
+    return result;
 }
 
 /***********************************************************************************************************************************
@@ -911,8 +940,10 @@ win32Opendir(const char *const path)
         return NULL;
     }
 
+    const char *const suffix = pathSize > 0 && (path[pathSize - 1] == '/' || path[pathSize - 1] == '\\') ? "*" : "/*";
+
     memcpy(pathFind, path, pathSize);
-    memcpy(pathFind + pathSize, pathSize > 0 && (path[pathSize - 1] == '/' || path[pathSize - 1] == '\\') ? "*" : "/*", 3);
+    memcpy(pathFind + pathSize, suffix, strlen(suffix) + 1);
 
     wchar_t *const pathFindW = win32PathW(pathFind);
     free(pathFind);

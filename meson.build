@@ -228,8 +228,8 @@ lib_bz2 = cc.find_library('bz2')
 # Find required lz4 library
 lib_lz4 = dependency('liblz4')
 
-# Find required openssl library
-lib_openssl = dependency('openssl', version : '>=1.1.1')
+# Find required openssl library. On Windows 3.2 is required to use the Windows certificate store.
+lib_openssl = dependency('openssl', version : host_machine.system() == 'windows' ? '>=3.2' : '>=1.1.1')
 
 # Find required pq library
 lib_pq = dependency('libpq')

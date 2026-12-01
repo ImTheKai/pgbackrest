@@ -97,9 +97,14 @@ restoreRecoveryOption(const unsigned int pgVersion)
             kvPut(optionReplace, VARSTRDEF(CFGOPT_PROCESS_MAX), NULL);
             kvPut(optionReplace, VARSTRDEF(CFGOPT_CMD), NULL);
 
-            // Quote the command when it contains spaces, e.g. C:\Program Files\pgBackRest\pgbackrest.exe, as the options are quoted
+            // On Windows quote the command when it contains spaces, e.g. C:\Program Files\pgBackRest\pgbackrest.exe, as the options
+            // are quoted. On Posix the command may include arguments, e.g. a wrapper script with options, so it is not quoted.
             const char *const cmd = strZ(cfgOptionStr(cfgOptCmd));
+#ifdef _WIN32
             const char *const cmdQuote = strchr(cmd, ' ') != NULL ? "\"" : "";
+#else
+            const char *const cmdQuote = "";
+#endif
             const String *const restoreCommand = strNewFmt(
                 "%s%s%s %s %%f \"%%p\"", cmdQuote, cmd, cmdQuote,
                 strZ(strLstJoin(cfgExecParam(cfgCmdArchiveGet, cfgCmdRoleMain, optionReplace, true, true), " ")));

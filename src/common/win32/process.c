@@ -758,13 +758,14 @@ close(const int fd)
 
         if (pipe->fd == fd)
         {
-            // The read must be complete before the buffer is freed
+            // The read must be complete before the buffer is freed. The event is shared with other pipes so it cannot be used to
+            // wait for this read, but a canceled read completes almost immediately.
             if (pipe->pending)
             {
-                DWORD size;
-
                 CancelIoEx(pipe->handle, &pipe->overlapped);
-                GetOverlappedResult(pipe->handle, &pipe->overlapped, &size, TRUE);
+
+                while (!HasOverlappedIoCompleted(&pipe->overlapped))
+                    Sleep(1);
             }
 
             win32PipeLocal.list[pipeIdx] = win32PipeLocal.list[--win32PipeLocal.total];
