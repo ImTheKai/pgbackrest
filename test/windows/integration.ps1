@@ -49,8 +49,10 @@ function Step([string]$name) {
     Write-Host ("[{0:D2}] {1}" -f $script:TestTotal, $name) -ForegroundColor Cyan
 }
 
-# Run pgBackRest and fail on error
+# Run pgBackRest and fail on error. Errors are checked by exit code since Windows PowerShell treats any output to stderr as an
+# error.
 function Pgbr {
+    $ErrorActionPreference = 'Continue'
     $output = & $Pgbackrest "--config=$Config" "--stanza=$Stanza" @args 2>&1 | Out-String
 
     if ($LASTEXITCODE -ne 0) {
@@ -62,6 +64,7 @@ function Pgbr {
 }
 
 function Sql([string]$sql, [int]$port = $PgPort) {
+    $ErrorActionPreference = 'Continue'
     $output = & "$PgBin\psql.exe" -X -q -A -t -v ON_ERROR_STOP=1 -h localhost -p $port -U postgres -d postgres -c $sql 2>&1 |
         Out-String
 
@@ -171,6 +174,12 @@ $repo = if ($S3Endpoint) {
     'process-max=4'
     'compress-type=zst'
     'start-fast=y'
+    # Wait longer than the repository connection retries so a failed archive_command is logged by PostgreSQL
+    'archive-timeout=150'
+    ''
+    # archive-push only logs to a file when asynchronous so log to stderr, which goes to the PostgreSQL log
+    '[global:archive-push]'
+    'log-level-stderr=info'
     ''
     "[$Stanza]"
     "pg1-path=$Primary"
@@ -219,7 +228,8 @@ Sql "insert into t1 select g, md5(g::text) from generate_series(100001, 150000) 
 Pgbr backup --type=incr | Out-Null
 
 Step 'asynchronous archive-push'
-Add-Content -Encoding ascii $Config "`n[global:archive-push]`narchive-async=y"
+(Get-Content $Config) -replace '^\[global:archive-push\]$', "[global:archive-push]`narchive-async=y" |
+    Set-Content -Encoding ascii $Config
 Sql "insert into t3 select generate_series(1, 10000)" | Out-Null
 WalArchive
 Assert (Test-Path "$WorkPath\spool\archive\$Stanza\out") 'async spool path exists'
@@ -278,9 +288,11 @@ Assert ((@($info[0].backup | Where-Object type -eq 'full')).Count -eq 2) 'expire
 
 Step 'stop prevents archiving and start allows it again'
 Pgbr stop | Out-Null
+$ErrorActionPreference = 'Continue'
 $output = & $Pgbackrest "--config=$Config" "--stanza=$Stanza" archive-push "$Primary\pg_wal\000000010000000000000001" 2>&1 |
     Out-String
 Assert ($LASTEXITCODE -eq 62) "archive-push fails while stopped: $output"
+$ErrorActionPreference = 'Stop'
 Pgbr start | Out-Null
 Pgbr check | Out-Null
 
