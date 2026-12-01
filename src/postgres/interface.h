@@ -18,6 +18,8 @@ Defines for various Postgres paths and files
 #define PG_FILE_BACKUPLABELOLD                                      "backup_label.old"
 #define PG_FILE_BACKUPMANIFEST                                      "backup_manifest"
 #define PG_FILE_BACKUPMANIFEST_TMP                                  "backup_manifest.tmp"
+#define PG_FILE_CONFIGEXECPARAMS                                    "config_exec_params"
+#define PG_FILE_CONFIGEXECPARAMS_NEW                                "config_exec_params.new"
 #define PG_FILE_PGCONTROL                                           "pg_control"
 #define PG_FILE_PGFILENODEMAP                                       "pg_filenode.map"
 #define PG_FILE_PGINTERNALINIT                                      "pg_internal.init"

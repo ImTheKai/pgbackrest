@@ -12,6 +12,10 @@ Functions
 // Wait until the file descriptor is ready to read/write or timeout
 FN_EXTERN bool fdReady(int fd, bool read, bool write, TimeMSec timeout);
 
+// Wait until at least one file descriptor in the list is ready to read or timeout. The ready list is set for each file descriptor
+// and the total ready is returned.
+FN_EXTERN unsigned int fdReadyAny(const int *fdList, bool *readyList, unsigned int fdTotal, TimeMSec timeout);
+
 // Wait until the file descriptor is ready to read or timeout
 FN_INLINE_ALWAYS bool
 fdReadyRead(const int fd, const TimeMSec timeout)

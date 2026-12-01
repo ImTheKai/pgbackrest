@@ -4,9 +4,9 @@ Protocol Parallel Executor
 #include <build.h>
 
 #include <string.h>
-#include <sys/select.h>
 
 #include "common/debug.h"
+#include "common/io/fd.h"
 #include "common/log.h"
 #include "common/macro.h"
 #include "common/type/keyValue.h"
@@ -118,24 +118,19 @@ protocolParallelProcess(ProtocolParallel *const this)
             this->state = protocolParallelJobStateRunning;
         }
 
-        // Initialize the file descriptor set used for select
-        fd_set selectSet;
-        FD_ZERO(&selectSet);
-        int fdMax = -1;
-
         // Find clients that are running jobs
+        const unsigned int clientTotal = lstSize(this->clientList);
+        int *const fdList = memNew(sizeof(int) * clientTotal);
+        bool *const readyList = memNew(sizeof(bool) * clientTotal);
+        unsigned int *const clientIdxList = memNew(sizeof(unsigned int) * clientTotal);
         unsigned int clientRunningTotal = 0;
 
-        for (unsigned int clientIdx = 0; clientIdx < lstSize(this->clientList); clientIdx++)
+        for (unsigned int clientIdx = 0; clientIdx < clientTotal; clientIdx++)
         {
             if (this->clientJobList[clientIdx].job != NULL)
             {
-                int fd = protocolClientIoReadFd(*(ProtocolClient **)lstGet(this->clientList, clientIdx));
-                FD_SET(fd, &selectSet);
-
-                // Find the max file descriptor needed for select()
-                MAX_ASSIGN(fdMax, fd);
-
+                fdList[clientRunningTotal] = protocolClientIoReadFd(*(ProtocolClient **)lstGet(this->clientList, clientIdx));
+                clientIdxList[clientRunningTotal] = clientIdx;
                 clientRunningTotal++;
             }
         }
@@ -143,26 +138,18 @@ protocolParallelProcess(ProtocolParallel *const this)
         // If clients are running then wait for one to finish
         if (clientRunningTotal > 0)
         {
-            // Initialize timeout struct used for select. Recreate this structure each time since Linux (at least) will modify it.
-            struct timeval timeoutSelect;
-            timeoutSelect.tv_sec = (time_t)(this->timeout / MSEC_PER_SEC);
-            timeoutSelect.tv_usec = (suseconds_t)(this->timeout % MSEC_PER_SEC * 1000);
-
             // Determine if there is data to be read
-            const int completed = select(fdMax + 1, &selectSet, NULL, NULL, &timeoutSelect);
-            THROW_ON_SYS_ERROR(completed == -1, AssertError, "unable to select from parallel client(s)");
+            const unsigned int completed = fdReadyAny(fdList, readyList, clientRunningTotal, this->timeout);
 
             // If any jobs have completed then get the results
             if (completed > 0)
             {
-                for (unsigned int clientIdx = 0; clientIdx < lstSize(this->clientList); clientIdx++)
+                for (unsigned int runningIdx = 0; runningIdx < clientRunningTotal; runningIdx++)
                 {
+                    const unsigned int clientIdx = clientIdxList[runningIdx];
                     ProtocolParallelJob *const job = this->clientJobList[clientIdx].job;
 
-                    if (job != NULL &&
-                        FD_ISSET(
-                            protocolClientIoReadFd(*(ProtocolClient **)lstGet(this->clientList, clientIdx)),
-                            &selectSet))
+                    if (readyList[runningIdx])
                     {
                         MEM_CONTEXT_TEMP_BEGIN()
                         {
@@ -185,7 +172,7 @@ protocolParallelProcess(ProtocolParallel *const this)
                     }
                 }
 
-                result = (unsigned int)completed;
+                result = completed;
             }
         }
 

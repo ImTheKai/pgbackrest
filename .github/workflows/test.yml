@@ -58,6 +58,9 @@ jobs:
   dist:
     uses: ./.github/workflows/test-dist.yml
 
+  windows:
+    uses: ./.github/workflows/test-windows.yml
+
   misc:
     uses: ./.github/workflows/test-misc.yml
 

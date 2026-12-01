@@ -276,7 +276,12 @@ walPath(const String *walFile, const String *pgPath, const String *command)
 
     String *result;
 
-    if (!strBeginsWithZ(walFile, "/"))
+#ifdef _WIN32
+    // PostgreSQL passes Windows paths, e.g. pg_wal\000000010000000000000001
+    walFile = strReplaceChr(strDup(walFile), '\\', '/');
+#endif
+
+    if (!strPathIsAbsolute(walFile))
     {
         // Error if walFile has a relative path and pgPath is not set
         if (pgPath == NULL)
@@ -293,8 +298,12 @@ walPath(const String *walFile, const String *pgPath, const String *command)
         char currentWorkDir[4096];
         THROW_ON_SYS_ERROR(getcwd(currentWorkDir, sizeof(currentWorkDir)) == NULL, FormatError, "unable to get cwd");
 
-        // Check if the working directory is the same as pgPath
+        // Check if the working directory is the same as pgPath (Windows paths are not case sensitive)
+#ifdef _WIN32
+        if (_stricmp(strZ(pgPath), currentWorkDir) != 0)
+#else
         if (!strEqZ(pgPath, currentWorkDir))
+#endif
         {
             // If not we'll change the working directory to pgPath and see if that equals the working directory we got called with
             THROW_ON_SYS_ERROR_FMT(chdir(strZ(pgPath)) != 0, PathMissingError, "unable to chdir() to '%s'", strZ(pgPath));
@@ -305,7 +314,11 @@ walPath(const String *walFile, const String *pgPath, const String *command)
 
             // Error if the new working directory is not equal to the original current working directory. This means that PostgreSQL
             // and pgBackrest have a different idea about where the PostgreSQL data directory is located.
+#ifdef _WIN32
+            if (_stricmp(currentWorkDir, newWorkDir) != 0)
+#else
             if (strcmp(currentWorkDir, newWorkDir) != 0)
+#endif
             {
                 THROW_FMT(
                     OptionInvalidValueError,

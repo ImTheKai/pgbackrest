@@ -1001,6 +1001,41 @@ cfgParseOptionValuePack(
     FUNCTION_TEST_RETURN_VOID();
 }
 
+#ifdef _WIN32
+/***********************************************************************************************************************************
+Default paths in /tmp, /var/log, and /var/spool do not exist on Windows so they are relocated to the configuration path, e.g.
+C:/ProgramData/pgBackRest/log. The repository path is not relocated since it is also used as a prefix for object stores.
+***********************************************************************************************************************************/
+STRING_STATIC(CFGOPTDEF_LOCK_PATH_WIN32_STR,                        CFGOPTDEF_CONFIG_PATH "/lock");
+STRING_STATIC(CFGOPTDEF_LOG_PATH_WIN32_STR,                         CFGOPTDEF_CONFIG_PATH "/log");
+STRING_STATIC(CFGOPTDEF_SPOOL_PATH_WIN32_STR,                       CFGOPTDEF_CONFIG_PATH "/spool");
+
+static const String *
+cfgParseOptionDefaultWin32(const ConfigOption optionId, const String *const value)
+{
+    FUNCTION_TEST_BEGIN();
+        FUNCTION_TEST_PARAM(ENUM, optionId);
+        FUNCTION_TEST_PARAM(STRING, value);
+    FUNCTION_TEST_END();
+
+    switch (optionId)
+    {
+        case cfgOptLockPath:
+            FUNCTION_TEST_RETURN_CONST(STRING, CFGOPTDEF_LOCK_PATH_WIN32_STR);
+
+        case cfgOptLogPath:
+            FUNCTION_TEST_RETURN_CONST(STRING, CFGOPTDEF_LOG_PATH_WIN32_STR);
+
+        case cfgOptSpoolPath:
+            FUNCTION_TEST_RETURN_CONST(STRING, CFGOPTDEF_SPOOL_PATH_WIN32_STR);
+
+        default:
+            FUNCTION_TEST_RETURN_CONST(STRING, value);
+    }
+}
+
+#endif
+
 /***********************************************************************************************************************************
 Find an optional rule
 ***********************************************************************************************************************************/
@@ -2747,8 +2782,22 @@ cfgParse(const Storage *const storage, const unsigned int argListSize, const cha
                                 // If path make sure it is valid
                                 if (optionType == cfgOptTypePath)
                                 {
+#ifdef _WIN32
+                                    // Windows paths may use \ as a separator
+                                    if (strchr(strZ(value), '\\') != NULL)
+                                    {
+                                        strReplaceChr(value, '\\', '/');
+
+                                        MEM_CONTEXT_BEGIN(config->memContext)
+                                        {
+                                            configOptionValue->value.string = strDup(value);
+                                        }
+                                        MEM_CONTEXT_END();
+                                    }
+#endif
+
                                     // Make sure it starts with /
-                                    if (!strBeginsWithZ(value, "/"))
+                                    if (!strPathIsAbsolute(value))
                                     {
                                         THROW_FMT(
                                             OptionInvalidValueError, "'%s' must begin with / for '%s' option", strZ(value),
@@ -2763,8 +2812,13 @@ cfgParse(const Storage *const storage, const unsigned int argListSize, const cha
                                             cfgParseOptionKeyIdxName(optionId, optionKeyIdx));
                                     }
 
-                                    // If the path ends with a / we'll strip it off (unless the value is just /)
+                                    // If the path ends with a / we'll strip it off (unless the value is just / or a Windows drive)
+#ifdef _WIN32
+                                    if (strEndsWithZ(value, "/") && strSize(value) != 1 &&
+                                        !(strSize(value) == 3 && strZ(value)[0] != '/' && strPathIsAbsolute(value)))
+#else
                                     if (strEndsWithZ(value, "/") && strSize(value) != 1)
+#endif
                                     {
                                         strTruncIdx(value, (int)strSize(value) - 1);
 
@@ -2866,6 +2920,14 @@ cfgParse(const Storage *const storage, const unsigned int argListSize, const cha
                         // If the option has a default
                         if (cfgParseOptionalRule(&optionalRules, parseRuleOptionalTypeDefault, config->command, optionId))
                         {
+#ifdef _WIN32
+                            if (optionType == cfgOptTypePath)
+                            {
+                                optionalRules.defaultRaw = cfgParseOptionDefaultWin32(optionId, optionalRules.defaultRaw);
+                                optionalRules.defaultValue.string = optionalRules.defaultRaw;
+                            }
+#endif
+
                             if (!configOptionValue->set)
                             {
                                 configOptionValue->set = true;

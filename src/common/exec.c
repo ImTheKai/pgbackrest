@@ -12,7 +12,6 @@ Execute Process
 
 #include "common/debug.h"
 #include "common/exec.h"
-#include "common/fork.h"
 #include "common/io/fdRead.h"
 #include "common/io/fdWrite.h"
 #include "common/io/io.h"
@@ -20,6 +19,10 @@ Execute Process
 #include "common/io/write.h"
 #include "common/log.h"
 #include "common/wait.h"
+
+#ifndef _WIN32
+#include "common/fork.h"
+#endif
 
 /***********************************************************************************************************************************
 Object type
@@ -41,6 +44,7 @@ struct Exec
     IoWrite *ioWriteFd;                                             // File descriptor write interface
 };
 
+#ifndef _WIN32
 /***********************************************************************************************************************************
 Macro to close file descriptors after dup2() in the child process
 
@@ -63,6 +67,7 @@ other code.
             close(pipe[1]);                                                                                                        \
     }                                                                                                                              \
     while (0);
+#endif
 
 /***********************************************************************************************************************************
 Free exec file descriptors and ensure process is shut down
@@ -330,6 +335,12 @@ execOpen(Exec *const this)
 
     ASSERT(this != NULL);
 
+#ifdef _WIN32
+    // Start the subprocess with pipes connected to stdin, stdout, and stderr
+    THROW_ON_SYS_ERROR_FMT(
+        (this->processId = win32ProcessSpawn(strLstPtr(this->param), &this->fdRead, &this->fdWrite, &this->fdError)) == -1,
+        ExecuteError, "unable to execute '%s'", strZ(execCommand(this)));
+#else
     // Create pipes to communicate with the subprocess. The names of the pipes are from the perspective of the parent process since
     // the child process will use them only briefly before exec'ing.
     int pipeRead[2];
@@ -380,6 +391,7 @@ execOpen(Exec *const this)
     this->fdRead = pipeRead[0];
     this->fdWrite = pipeWrite[1];
     this->fdError = pipeError[0];
+#endif
 
     MEM_CONTEXT_OBJ_BEGIN(this)
     {

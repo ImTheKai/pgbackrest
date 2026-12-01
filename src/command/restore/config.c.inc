@@ -97,12 +97,25 @@ restoreRecoveryOption(const unsigned int pgVersion)
             kvPut(optionReplace, VARSTRDEF(CFGOPT_PROCESS_MAX), NULL);
             kvPut(optionReplace, VARSTRDEF(CFGOPT_CMD), NULL);
 
-            kvPut(
-                result, VARSTRDEF(RESTORE_COMMAND),
-                VARSTR(
-                    strNewFmt(
-                        "%s %s %%f \"%%p\"", strZ(cfgOptionStr(cfgOptCmd)),
-                        strZ(strLstJoin(cfgExecParam(cfgCmdArchiveGet, cfgCmdRoleMain, optionReplace, true, true), " ")))));
+            // Quote the command when it contains spaces, e.g. C:\Program Files\pgBackRest\pgbackrest.exe, as the options are quoted
+            const char *const cmd = strZ(cfgOptionStr(cfgOptCmd));
+            const char *const cmdQuote = strchr(cmd, ' ') != NULL ? "\"" : "";
+            const String *const restoreCommand = strNewFmt(
+                "%s%s%s %s %%f \"%%p\"", cmdQuote, cmd, cmdQuote,
+                strZ(strLstJoin(cfgExecParam(cfgCmdArchiveGet, cfgCmdRoleMain, optionReplace, true, true), " ")));
+
+            // Escape backslashes, e.g. in Windows paths, since backslash is the escape character in PostgreSQL configuration values
+            String *const restoreCommandEscaped = strNew();
+
+            for (const char *restoreCommandChr = strZ(restoreCommand); *restoreCommandChr != '\0'; restoreCommandChr++)
+            {
+                if (*restoreCommandChr == '\\')
+                    strCatChr(restoreCommandEscaped, '\\');
+
+                strCatChr(restoreCommandEscaped, *restoreCommandChr);
+            }
+
+            kvPut(result, VARSTRDEF(RESTORE_COMMAND), VARSTR(restoreCommandEscaped));
         }
 
         // If recovery type is immediate

@@ -281,6 +281,13 @@ manifestBuildInfo(
                 }
             }
 
+            // Skip parameters written at startup for child processes on platforms without fork(), e.g. Windows
+            if (strEqZ(manifestParentName, MANIFEST_TARGET_PGDATA "/" PG_PATH_GLOBAL) &&
+                (strEqZ(info->name, PG_FILE_CONFIGEXECPARAMS) || strEqZ(info->name, PG_FILE_CONFIGEXECPARAMS_NEW)))
+            {
+                FUNCTION_TEST_RETURN_VOID();
+            }
+
             // Skip the contents of the wal path when online. WAL will be restored from the archive or stored in the wal directory
             // at the end of the backup if the archive-copy option is set.
             if (buildData->online && strEq(manifestParentName, STRDEF(MANIFEST_TARGET_PGDATA "/" PG_PATH_PGWAL)))

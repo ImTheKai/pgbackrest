@@ -6,10 +6,9 @@ Socket Session
 #include <unistd.h>
 
 #include "common/debug.h"
-#include "common/io/fdRead.h"
-#include "common/io/fdWrite.h"
 #include "common/io/session.h"
 #include "common/io/socket/client.h"
+#include "common/io/socket/common.h"
 #include "common/io/socket/session.h"
 #include "common/log.h"
 #include "common/type/object.h"
@@ -60,7 +59,7 @@ sckSessionFreeResource(THIS_VOID)
 
     ASSERT(this != NULL);
 
-    close(this->fd);
+    sckClose(this->fd);
 
     FUNCTION_LOG_RETURN_VOID();
 }
@@ -84,7 +83,7 @@ sckSessionClose(THIS_VOID)
         memContextCallbackClear(objMemContext(this));
 
         // Close the socket
-        close(this->fd);
+        sckClose(this->fd);
         this->fd = -1;
     }
 
@@ -189,8 +188,8 @@ sckSessionNew(const IoSessionRole role, const int fd, const String *const host, 
             .host = strDup(host),
             .port = port,
             .timeout = timeout,
-            .read = ioFdReadNewOpen(name, fd, timeout),
-            .write = ioFdWriteNewOpen(name, fd, timeout),
+            .read = sckReadNewOpen(name, fd, timeout),
+            .write = sckWriteNewOpen(name, fd, timeout),
         };
 
         strFree(name);

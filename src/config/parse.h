@@ -22,7 +22,7 @@ Prefix for environment variables
 /***********************************************************************************************************************************
 In some environments this will not be extern'd
 ***********************************************************************************************************************************/
-#ifndef _GNU_SOURCE
+#if !defined(_GNU_SOURCE) && !defined(_WIN32)
 extern char **environ;
 #endif
 

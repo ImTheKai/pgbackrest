@@ -250,6 +250,11 @@ cmdAsyncExec(const char *const command, const StringList *const commandExec)
 
     ASSERT(commandExec != NULL);
 
+#ifdef _WIN32
+    // Start the async process detached from this process
+    win32ProcessSpawnDetached(strLstPtr(commandExec));
+    (void)command;                                                  // Only used in Posix errors
+#else
     // Fork off the async process
     const pid_t pid = forkSafe();
 
@@ -295,6 +300,7 @@ cmdAsyncExec(const char *const command, const StringList *const commandExec)
     // test will fail on very slow systems so it may need to be tuned. The idea is to make sure that the waitpid() above is not
     // waiting on the async process.
     CHECK(AssertError, timeMSec() - timeBegin < 10, "the process does not exit immediately");
+#endif
 #endif
 
     FUNCTION_LOG_RETURN_VOID();

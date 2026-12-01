@@ -1,0 +1,180 @@
+# Build pgBackRest for Windows and test it on Windows.
+#
+# The binary and MSI are cross compiled on Linux (see build/windows/build.sh) and uploaded as artifacts so they can be
+# downloaded for testing. The MSI is then installed on a Windows runner and the installed binary is tested end to end against
+# the PostgreSQL that is preinstalled on the runner, with a local repository and with an S3 repository (s3proxy). The debug
+# build, which has assertions and memory checks enabled, is tested the same way.
+name: windows
+
+on: workflow_call
+
+# Limit permissions on the repository
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    strategy:
+      # Let all the jobs run to completion even if one fails
+      fail-fast: false
+
+      matrix:
+        type: [release, debug]
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+        with:
+          path: pgbackrest
+
+      - name: Build
+        run: pgbackrest/build/windows/build.sh ${{matrix.type == 'debug' && '--debug' || ''}} ${{github.workspace}}/out
+
+      - name: Upload Build
+        uses: actions/upload-artifact@v7
+        with:
+          name: pgbackrest-windows-${{matrix.type}}
+          path: out/
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: windows-2025
+
+    strategy:
+      # Let all the jobs run to completion even if one fails
+      fail-fast: false
+
+      matrix:
+        include:
+          - type: release
+            repo: posix
+          - type: release
+            repo: s3
+          - type: debug
+            repo: posix
+
+    # Windows PowerShell is used since it is what is available on every Windows installation
+    defaults:
+      run:
+        shell: powershell
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+        with:
+          path: pgbackrest
+
+      - name: Download Build
+        uses: actions/download-artifact@v8
+        with:
+          name: pgbackrest-windows-${{matrix.type}}
+          path: out
+
+      - name: Install MSI
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem out\*.msi).FullName
+          $log = "$env:RUNNER_TEMP\msi-install.log"
+          $process = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /l*v `"$log`"" -Wait -PassThru
+
+          if ($process.ExitCode -ne 0) { Get-Content $log -Tail 50; throw "MSI install failed with $($process.ExitCode)" }
+
+          # Check the binary, the system path, and the paths in ProgramData
+          $bin = "$env:ProgramFiles\pgBackRest\bin"
+
+          if (-not ([Environment]::GetEnvironmentVariable('PATH', 'Machine') -split ';' -contains $bin)) {
+              throw "$bin is not in the system path"
+          }
+
+          foreach ($path in 'pgbackrest.conf', 'conf.d', 'lock', 'log', 'spool') {
+              if (-not (Test-Path "$env:ProgramData\pgBackRest\$path")) { throw "$env:ProgramData\pgBackRest\$path is missing" }
+          }
+
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$bin\pgbackrest.exe" version
+
+      - name: Start S3 Server
+        if: matrix.repo == 's3'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $s3 = "$env:RUNNER_TEMP\s3"
+          New-Item -ItemType Directory -Force "$s3\data\pgbackrest" | Out-Null
+
+          # s3proxy with a filesystem backend, where a bucket is a path
+          Invoke-WebRequest https://github.com/gaul/s3proxy/releases/download/s3proxy-4.3.0/s3proxy -OutFile "$s3\s3proxy.jar"
+
+          if ((Get-FileHash "$s3\s3proxy.jar").Hash -ne 'B3142E1AF25654FF68C41D2E7B10D6821E099FFA0690C184E1257497F51229F9') {
+              throw 's3proxy checksum mismatch'
+          }
+
+          # TLS with the test certificate, which is valid for 127.0.0.1, so the test CA can be used to verify the server
+          $cert = "$env:GITHUB_WORKSPACE\pgbackrest\test\certificate"
+          & "$env:ProgramFiles\Git\usr\bin\openssl.exe" pkcs12 -export -in "$cert\pgbackrest-test-server.crt" `
+              -inkey "$cert\pgbackrest-test-server.key" -out "$s3\keystore.p12" -passout pass:pgbackrest -name s3proxy
+
+          @(
+              's3proxy.secure-endpoint=https://127.0.0.1:9000'
+              's3proxy.keystore-path=keystore.p12'
+              's3proxy.keystore-password=pgbackrest'
+              's3proxy.authorization=aws-v2-or-v4'
+              's3proxy.identity=pgbrAccessKey'
+              's3proxy.credential=pgbrSecretKey123'
+              'jclouds.provider=filesystem'
+              'jclouds.filesystem.basedir=data'
+          ) | Set-Content -Encoding ascii "$s3\s3proxy.conf"
+
+          Start-Process "$env:JAVA_HOME_21_X64\bin\java.exe" -ArgumentList '-jar', 's3proxy.jar', '--properties', 's3proxy.conf' `
+              -WorkingDirectory $s3 -RedirectStandardOutput "$s3\s3proxy.log" -RedirectStandardError "$s3\s3proxy.err"
+
+          $timeEnd = (Get-Date).AddSeconds(60)
+
+          while (-not (Test-NetConnection 127.0.0.1 -Port 9000 -WarningAction SilentlyContinue).TcpTestSucceeded) {
+              if ((Get-Date) -gt $timeEnd) { Get-Content "$s3\s3proxy.log", "$s3\s3proxy.err"; throw 's3proxy did not start' }
+              Start-Sleep -Seconds 1
+          }
+
+      - name: Integration Test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $param = @{PgBin = $env:PGBIN; WorkPath = "$env:RUNNER_TEMP\pgbr-test"}
+
+          if ('${{matrix.repo}}' -eq 's3') {
+              $param += @{
+                  S3Endpoint = '127.0.0.1'; S3Port = 9000; S3Bucket = 'pgbackrest'; S3Key = 'pgbrAccessKey'
+                  S3KeySecret = 'pgbrSecretKey123'
+                  S3CaFile = "$env:GITHUB_WORKSPACE\pgbackrest\test\certificate\pgbackrest-test-ca.crt"
+              }
+          }
+
+          & pgbackrest\test\windows\integration.ps1 @param
+
+      - name: Uninstall MSI
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem out\*.msi).FullName
+          $process = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+
+          if ($process.ExitCode -ne 0) { throw "MSI uninstall failed with $($process.ExitCode)" }
+
+          # The binary and path entry are removed and the configuration is kept
+          if (Test-Path "$env:ProgramFiles\pgBackRest\bin\pgbackrest.exe") { throw 'binary was not removed' }
+
+          if ([Environment]::GetEnvironmentVariable('PATH', 'Machine') -like '*pgBackRest*') { throw 'path entry was not removed' }
+
+          if (-not (Test-Path "$env:ProgramData\pgBackRest\pgbackrest.conf")) { throw 'configuration was removed' }
+
+      - name: Upload Logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-windows-${{matrix.type}}-${{matrix.repo}}
+          path: |
+            ${{runner.temp}}/pgbr-test/log
+            ${{runner.temp}}/pgbr-test/*.log
+            ${{runner.temp}}/s3/*.log
+            ${{runner.temp}}/s3/*.err
+            ${{runner.temp}}/msi-install.log
+          if-no-files-found: ignore

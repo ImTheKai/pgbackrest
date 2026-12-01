@@ -19,6 +19,26 @@ Server Command
 #include "config/load.h"
 #include "protocol/helper.h"
 
+#ifdef _WIN32
+
+/***********************************************************************************************************************************
+The server starts a process for each connection with fork(), which is not available on Windows
+***********************************************************************************************************************************/
+FN_EXTERN void
+cmdServer(const unsigned int argListSize, const char *argList[])
+{
+    FUNCTION_LOG_BEGIN(logLevelDebug);
+        FUNCTION_LOG_PARAM(UINT, argListSize);
+        FUNCTION_LOG_PARAM_P(CHARPY, argList);
+    FUNCTION_LOG_END();
+
+    THROW(FeatureNotSupportedError, CFGCMD_SERVER " command is not supported on Windows");
+
+    FUNCTION_LOG_RETURN_VOID();
+}
+
+#else
+
 /***********************************************************************************************************************************
 Local variables
 ***********************************************************************************************************************************/
@@ -225,3 +245,5 @@ cmdServer(const unsigned int argListSize, const char *argList[])
 
     FUNCTION_LOG_RETURN_VOID();
 }
+
+#endif

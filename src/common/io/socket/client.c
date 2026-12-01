@@ -95,7 +95,7 @@ sckClientOpenWait(SckClientOpenData *const openData, const TimeMSec timeout)
     if (openData->errNo == EINPROGRESS || openData->errNo == EINTR)                                                 // {vm_covered}
     {
         // Wait for write-ready
-        if (fdReadyWrite(openData->fd, timeout))
+        if (sckReady(openData->fd, false, true, timeout))
         {
             // Check for success or error. If the connection was successful this will set errNo to 0.
             socklen_t errNoLen = sizeof(openData->errNo);
@@ -244,7 +244,7 @@ sckClientOpen(THIS_VOID)
                 ASSERT((SckClientOpenData *)openData != NULL);
 
                 // Close socket
-                close(openData->fd);
+                sckClose(openData->fd);
 
                 // Clear socket so the connection can be retried
                 openData->fd = 0;
@@ -308,7 +308,7 @@ sckClientOpen(THIS_VOID)
             SckClientOpenData *const openDataFree = lstGet(openDataList, openDataIdx);
 
             if (openDataFree->fd != 0)
-                close(openDataFree->fd);
+                sckClose(openDataFree->fd);
         }
 
         // Error when no result

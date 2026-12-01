@@ -8,9 +8,9 @@ SFTP Storage
 #include "common/crypto/hash.h"
 #include "common/debug.h"
 #include "common/io/client.h"
-#include "common/io/fd.h"
 #include "common/io/session.h"
 #include "common/io/socket/client.h"
+#include "common/io/socket/common.h"
 #include "common/log.h"
 #include "common/regExp.h"
 #include "common/time.h"
@@ -514,7 +514,7 @@ storageSftpWaitFd(StorageSftp *const this, const int64_t rc)
     // Wait for the fd until the end of the wait
     const bool result =
         timeCurrent < this->waitEnd &&
-        fdReady(ioSessionFd(this->ioSession), waitingRead, waitingWrite, this->waitEnd - timeCurrent);
+        sckReady(ioSessionFd(this->ioSession), waitingRead, waitingWrite, this->waitEnd - timeCurrent);
 
     if (!result)
         this->waitEnd = 0;
@@ -1364,7 +1364,7 @@ storageSftpOpen(StorageSftp *const this)
 
         do
         {
-            rc = libssh2_session_handshake(this->session, ioSessionFd(this->ioSession));
+            rc = libssh2_session_handshake(this->session, (libssh2_socket_t)ioSessionFd(this->ioSession));
         }
         while (storageSftpWaitFd(this, rc));
 

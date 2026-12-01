@@ -734,7 +734,7 @@ manifestTargetPath(const Manifest *const this, const ManifestTarget *const targe
     ASSERT(target != NULL);
 
     // If the target path is already absolute then just return it
-    if (strBeginsWith(target->path, FSLASH_STR))
+    if (strPathIsAbsolute(target->path))
         FUNCTION_TEST_RETURN(STRING, strDup(target->path));
 
     // Construct it from the base pg path and a relative path
