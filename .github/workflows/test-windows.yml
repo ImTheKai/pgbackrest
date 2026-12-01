@@ -106,9 +106,10 @@ jobs:
 
           if ('${{matrix.repo}}' -eq 's3') {
               $s3 = "$env:RUNNER_TEMP\s3"
-              New-Item -ItemType Directory -Force "$s3\data\pgbackrest" | Out-Null
+              New-Item -ItemType Directory -Force $s3 | Out-Null
 
-              # s3proxy with a filesystem backend, where a bucket is a path
+              # s3proxy with the in-memory backend, which lists objects by any prefix like S3 (the filesystem backend does not).
+              # Requests are not authenticated since the bucket must be created with a request, so signing is not tested here.
               Invoke-WebRequest https://github.com/gaul/s3proxy/releases/download/s3proxy-4.3.0/s3proxy -OutFile "$s3\s3proxy.jar"
 
               if ((Get-FileHash "$s3\s3proxy.jar").Hash -ne 'B3142E1AF25654FF68C41D2E7B10D6821E099FFA0690C184E1257497F51229F9') {
@@ -124,11 +125,8 @@ jobs:
                   's3proxy.secure-endpoint=https://127.0.0.1:9000'
                   's3proxy.keystore-path=keystore.p12'
                   's3proxy.keystore-password=pgbackrest'
-                  's3proxy.authorization=aws-v2-or-v4'
-                  's3proxy.identity=pgbrAccessKey'
-                  's3proxy.credential=pgbrSecretKey123'
-                  'jclouds.provider=filesystem'
-                  'jclouds.filesystem.basedir=data'
+                  's3proxy.authorization=none'
+                  'jclouds.provider=transient'
               ) | Set-Content -Encoding ascii "$s3\s3proxy.conf"
 
               Start-Process "$env:JAVA_HOME_21_X64\bin\java.exe" `
@@ -141,6 +139,9 @@ jobs:
                   if ((Get-Date) -gt $timeEnd) { Get-Content "$s3\s3proxy.log", "$s3\s3proxy.err"; throw 's3proxy did not start' }
                   Start-Sleep -Seconds 1
               }
+
+              & curl.exe --silent --show-error --fail --insecure -X PUT https://127.0.0.1:9000/pgbackrest
+              if ($LASTEXITCODE -ne 0) { throw 'unable to create bucket' }
 
               $param += @{
                   S3Endpoint = '127.0.0.1'; S3Port = 9000; S3Bucket = 'pgbackrest'; S3Key = 'pgbrAccessKey'
