@@ -461,6 +461,13 @@ tlsClientNew(
             {
                 cryptoError(
                     SSL_CTX_set_default_verify_paths(this->context) != 1, "unable to set default CA certificate location");
+
+#ifdef _WIN32
+                // Windows has no default CA location so use the Windows certificate store
+                cryptoError(
+                    SSL_CTX_load_verify_store(this->context, "org.openssl.winstore:") != 1,
+                    "unable to set Windows certificate store as CA certificate location");
+#endif
             }
         }
 

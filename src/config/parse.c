@@ -2747,8 +2747,25 @@ cfgParse(const Storage *const storage, const unsigned int argListSize, const cha
                                 // If path make sure it is valid
                                 if (optionType == cfgOptTypePath)
                                 {
+#ifdef _WIN32
+                                    // Windows paths may use \ as a separator
+                                    if (strchr(strZ(value), '\\') != NULL)
+                                    {
+                                        strReplaceChr(value, '\\', '/');
+
+                                        // The display value is also normalized since it is passed to other processes, e.g. a
+                                        // remote, which may not interpret \ as a separator
+                                        MEM_CONTEXT_BEGIN(config->memContext)
+                                        {
+                                            configOptionValue->value.string = strDup(value);
+                                            configOptionValue->display = configOptionValue->value.string;
+                                        }
+                                        MEM_CONTEXT_END();
+                                    }
+#endif
+
                                     // Make sure it starts with /
-                                    if (!strBeginsWithZ(value, "/"))
+                                    if (!strPathIsAbsolute(value))
                                     {
                                         THROW_FMT(
                                             OptionInvalidValueError, "'%s' must begin with / for '%s' option", strZ(value),
@@ -2763,8 +2780,13 @@ cfgParse(const Storage *const storage, const unsigned int argListSize, const cha
                                             cfgParseOptionKeyIdxName(optionId, optionKeyIdx));
                                     }
 
-                                    // If the path ends with a / we'll strip it off (unless the value is just /)
+                                    // If the path ends with a / we'll strip it off (unless the value is just / or a Windows drive)
+#ifdef _WIN32
+                                    if (strEndsWithZ(value, "/") && strSize(value) != 1 &&
+                                        !(strSize(value) == 3 && strPathIsAbsolute(value)))
+#else
                                     if (strEndsWithZ(value, "/") && strSize(value) != 1)
+#endif
                                     {
                                         strTruncIdx(value, (int)strSize(value) - 1);
 

@@ -872,6 +872,35 @@ testRun(void)
         TEST_ERROR(fdReadyRetry(-1, EINVAL, true, &timeout, 0), KernelError, "unable to poll socket: [22] Invalid argument");
 
         // -------------------------------------------------------------------------------------------------------------------------
+        TEST_TITLE("fdReadyAny()");
+
+        int pipeAny1[2];
+        int pipeAny2[2];
+        THROW_ON_SYS_ERROR(pipe(pipeAny1) == -1, KernelError, "unable to create pipe");
+        THROW_ON_SYS_ERROR(pipe(pipeAny2) == -1, KernelError, "unable to create pipe");
+
+        const int fdAnyList[] = {pipeAny1[0], pipeAny2[0]};
+        bool readyAnyList[2];
+
+        TEST_RESULT_UINT(fdReadyAny(fdAnyList, readyAnyList, 2, 0), 0, "no fd is ready");
+        TEST_RESULT_BOOL(readyAnyList[0] || readyAnyList[1], false, "check none ready");
+
+        THROW_ON_SYS_ERROR(write(pipeAny2[1], "X", 1) != 1, FileWriteError, "unable to write");
+
+        TEST_RESULT_UINT(fdReadyAny(fdAnyList, readyAnyList, 2, 1000), 1, "second fd is ready");
+        TEST_RESULT_BOOL(readyAnyList[0], false, "check first not ready");
+        TEST_RESULT_BOOL(readyAnyList[1], true, "check second ready");
+
+        close(pipeAny1[1]);
+
+        TEST_RESULT_UINT(fdReadyAny(fdAnyList, readyAnyList, 2, 1000), 2, "eof is reported as ready");
+        TEST_RESULT_BOOL(readyAnyList[0] && readyAnyList[1], true, "check both ready");
+
+        close(pipeAny1[0]);
+        close(pipeAny2[0]);
+        close(pipeAny2[1]);
+
+        // -------------------------------------------------------------------------------------------------------------------------
         TEST_TITLE("write is not ready on bad socket connection");
 
         struct addrinfo hints = (struct addrinfo)

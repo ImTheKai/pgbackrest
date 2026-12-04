@@ -23,6 +23,7 @@ _FILE_EXECUTABLE_LIST = (
     "doc/doc.py",
     "doc/release.py",
     "build/dist.sh",
+    "build/windows/build.sh",
     "test/ci.py",
     "test/fuzz/build.sh",
     "test/smoke.py",

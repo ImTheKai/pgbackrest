@@ -54,6 +54,11 @@ _COVERAGE_SKIP_LIST = (
     "src/command/manifest/manifest.c",  # Prototype command
     "src/common/crypto/xxhash.vendor.c.inc",  # Vendored xxHash
     "src/main.c",  # Entry point of the binary
+    # Windows port, which can only run on Windows and is tested there by test/windows/unit.c and test/windows/integration.ps1
+    "src/common/win32/error.c",
+    "src/common/win32/file.c",
+    "src/common/win32/process.c",
+    "src/common/win32/socket.c",
 )
 
 # A python module in a tool library, e.g. build/lib/common/render.py

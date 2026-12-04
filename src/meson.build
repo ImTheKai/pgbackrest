@@ -126,7 +126,6 @@ src_pgbackrest = [
     'common/error/error.c',
     'common/error/retry.c',
     'common/exec.c',
-    'common/fork.c',
     'common/format/cipherBlockFormat.c',
     'common/format/cipherSpecMap.c',
     'common/format/format.c',
@@ -250,9 +249,27 @@ src_pgbackrest = [
     'main.c',
 ]
 
+# Fork is only available on Posix. On Windows the port supplies Posix semantics (see common/win32/port.h).
+src_pgbackrest_resource = []
+
+if host_machine.system() == 'windows'
+    src_pgbackrest += [
+        'common/win32/error.c',
+        'common/win32/file.c',
+        'common/win32/process.c',
+        'common/win32/socket.c',
+    ]
+
+    src_pgbackrest_resource = import('windows').compile_resources(
+        'common/win32/pgbackrest.rc', depend_files: 'common/win32/pgbackrest.manifest')
+else
+    src_pgbackrest += ['common/fork.c']
+endif
+
 pgbackrest_exe = executable(
     'pgbackrest',
     src_pgbackrest,
+    src_pgbackrest_resource,
     help_auto_c_inc,
     interface_auto_c_inc,
     dependencies: [
@@ -262,6 +279,7 @@ pgbackrest_exe = executable(
         lib_lz4,
         lib_systemd,
         lib_pq,
+        lib_regex,
         lib_socket,
         lib_ssh2,
         lib_xml,

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+pgBackRest Windows Installer
+
+Installs pgbackrest.exe in Program Files and adds it to the system path. Configuration, logs, locks, and the spool are kept in
+ProgramData (set in the sample configuration). The configuration file is never removed, and Windows Installer does not
+replace an unversioned file that has been modified, so upgrades and uninstalls preserve the configuration. The default
+ProgramData permissions allow the PostgreSQL service account to create logs, locks, and spool files.
+
+Built with wixl by build/windows/build.sh.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="pgBackRest $(var.Version)" Language="1033" Version="$(var.Version)" Manufacturer="pgBackRest"
+           UpgradeCode="8b3a7e6c-3f1d-4c2e-9a5b-6d0e2f4a7c91">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="pgBackRest $(var.VersionFull) - Reliable PostgreSQL Backup &amp; Restore"/>
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of pgBackRest is already installed."/>
+    <Media Id="1" Cabinet="pgbackrest.cab" EmbedCab="yes"/>
+
+    <Property Id="ARPURLINFOABOUT" Value="https://pgbackrest.org"/>
+    <Property Id="ARPHELPLINK" Value="https://pgbackrest.org/user-guide.html"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="pgBackRest">
+          <Directory Id="BINDIR" Name="bin">
+            <Component Id="Binary" Guid="*" Win64="yes">
+              <File Id="PgbackrestExe" Name="pgbackrest.exe" Source="$(var.BinPath)/pgbackrest.exe" KeyPath="yes"/>
+              <Environment Id="Path" Name="PATH" Value="[BINDIR]" Action="set" Part="last" System="yes" Permanent="no"/>
+            </Component>
+          </Directory>
+          <Component Id="License" Guid="*" Win64="yes">
+            <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.SourcePath)/LICENSE" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+
+      <Directory Id="CommonAppDataFolder">
+        <Directory Id="DATADIR" Name="pgBackRest">
+          <Component Id="Config" Guid="*" Win64="yes" Permanent="yes">
+            <File Id="PgbackrestConf" Name="pgbackrest.conf" Source="$(var.SourcePath)/build/windows/pgbackrest.conf"
+                  KeyPath="yes"/>
+          </Component>
+          <Directory Id="CONFDIR" Name="conf.d">
+            <Component Id="ConfPath" Guid="4d1f6a2e-8c3b-4e7a-b5d9-0a2c6e8f1b34" Win64="yes">
+              <CreateFolder/>
+            </Component>
+          </Directory>
+          <Directory Id="LOCKDIR" Name="lock">
+            <Component Id="LockPath" Guid="9e2b5c7a-1d4f-4a8e-b6c3-2f7d0e5a9b18" Win64="yes">
+              <CreateFolder/>
+            </Component>
+          </Directory>
+          <Directory Id="LOGDIR" Name="log">
+            <Component Id="LogPath" Guid="c7a3e1f5-6b2d-4c9e-8f0a-3d5b7e1c4a62" Win64="yes">
+              <CreateFolder/>
+            </Component>
+          </Directory>
+          <Directory Id="SPOOLDIR" Name="spool">
+            <Component Id="SpoolPath" Guid="2b8f4d6c-9e1a-4f3b-a7c5-8e0d2f6b1a97" Win64="yes">
+              <CreateFolder/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="pgBackRest" Level="1">
+      <ComponentRef Id="Binary"/>
+      <ComponentRef Id="License"/>
+      <ComponentRef Id="Config"/>
+      <ComponentRef Id="ConfPath"/>
+      <ComponentRef Id="LockPath"/>
+      <ComponentRef Id="LogPath"/>
+      <ComponentRef Id="SpoolPath"/>
+    </Feature>
+  </Product>
+</Wix>

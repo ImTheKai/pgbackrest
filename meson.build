@@ -53,6 +53,13 @@ elif host_machine.system() == 'darwin'
     feature_args = ['-D_DARWIN_C_SOURCE']
 elif host_machine.system() == 'sunos'
     feature_args = ['-D_POSIX_C_SOURCE=200809L', '-D__EXTENSIONS__']
+elif host_machine.system() == 'windows'
+    # Target Windows 10, use 64-bit file offsets, enable the Posix thread-safe time functions, and exclude the parts of windows.h
+    # that conflict with the code base. Posix headers missing on Windows are supplied by the port (see src/common/win32/port.h).
+    feature_args = [
+        '-D_WIN32_WINNT=0x0A00', '-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX',
+        '-DNOGDI', '-I' + meson.current_source_dir() / 'src/common/win32/include',
+    ]
 else
     feature_args = []
 endif
@@ -221,14 +228,35 @@ lib_bz2 = cc.find_library('bz2')
 # Find required lz4 library
 lib_lz4 = dependency('liblz4')
 
-# Find required openssl library
-lib_openssl = dependency('openssl', version : '>=1.1.1')
+# Find required openssl library. On Windows 3.2 is required to use the Windows certificate store.
+lib_openssl = dependency('openssl', version : host_machine.system() == 'windows' ? '>=3.2' : '>=1.1.1')
 
 # Find required pq library
 lib_pq = dependency('libpq')
 
+# A static libpq on Windows needs the shared library variants of the PostgreSQL common and port libraries, which its pkg-config file
+# does not list (the variants it does list conflict with libpq). The frontend memory functions are only in the common library, which
+# must come after the shared library variant so it supplies nothing else.
+if host_machine.system() == 'windows' and get_option('prefer_static')
+    lib_pq = declare_dependency(
+        dependencies: lib_pq.partial_dependency(compile_args: true, includes: true),
+        link_args: ['-lpq', '-lpgcommon_shlib', '-lpgport_shlib', '-lpgcommon', '-lintl', '-liconv', '-lsecur32', '-lwldap32'],
+    )
+endif
+
 # Find required xml library
 lib_xml = dependency('libxml-2.0')
+
+if host_machine.system() == 'windows' and get_option('prefer_static')
+    add_project_arguments('-DLIBXML_STATIC', language: 'c')
+endif
+
+# Find regex library on Windows, which has no Posix regex in the C runtime
+lib_regex = dependency('', required: false)
+
+if host_machine.system() == 'windows'
+    lib_regex = declare_dependency(dependencies: [cc.find_library('systre'), dependency('tre')])
+endif
 
 # Find required gz library
 lib_z = dependency('zlib')
@@ -238,11 +266,13 @@ configuration.set('ZLIB_CONST', true, description: 'Require zlib const input buf
 # Find required zstd library
 lib_zstd = dependency('libzstd', version: '>=1.0')
 
-# Find socket library on illumos/Solaris, where sockets are not in libc
+# Find socket library on illumos/Solaris, where sockets are not in libc, and Windows
 lib_socket = dependency('', required: false)
 
 if host_machine.system() == 'sunos'
     lib_socket = cc.find_library('socket')
+elif host_machine.system() == 'windows'
+    lib_socket = cc.find_library('ws2_32')
 endif
 
 # Find optional systemd library
@@ -265,7 +295,7 @@ if cc.has_header_symbol('fcntl.h', 'O_DIRECT', args: feature_args)
 endif
 
 # Suppress -Wsign-conversion for C libraries (e.g. musl) that do no accept int without warning for FD_*() macros
-if not cc.compiles(
+if host_machine.system() != 'windows' and not cc.compiles(
         '''#include <sys/select.h>
         int main(void) {int fd = 1; fd_set s; FD_ZERO(&s); FD_SET(fd, &s); FD_ISSET(fd, &s);}''',
         args: ['-Wsign-conversion', '-Werror'])
@@ -284,8 +314,14 @@ if get_option('debug')
     endif
 endif
 
-# Set configuration path
-configuration.set_quoted('CFGOPTDEF_CONFIG_PATH', get_option('configdir'), description: 'Configuration path')
+# Set configuration path. On Windows the default is the conventional location for application data shared by all users.
+configdir = get_option('configdir')
+
+if host_machine.system() == 'windows' and configdir == '/etc/pgbackrest'
+    configdir = 'C:/ProgramData/pgBackRest'
+endif
+
+configuration.set_quoted('CFGOPTDEF_CONFIG_PATH', configdir, description: 'Configuration path')
 
 # Set VR_NON_STRING macro
 if cc.compiles(

@@ -276,7 +276,12 @@ walPath(const String *walFile, const String *pgPath, const String *command)
 
     String *result;
 
-    if (!strBeginsWithZ(walFile, "/"))
+#ifdef _WIN32
+    // PostgreSQL passes Windows paths, e.g. pg_wal\000000010000000000000001
+    walFile = strReplaceChr(strDup(walFile), '\\', '/');
+#endif
+
+    if (!strPathIsAbsolute(walFile))
     {
         // Error if walFile has a relative path and pgPath is not set
         if (pgPath == NULL)

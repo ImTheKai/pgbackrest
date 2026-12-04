@@ -845,7 +845,7 @@ strPathAbsolute(const String *const this, const String *const base)
     String *result = NULL;
 
     // Path is already absolute so just return it
-    if (strBeginsWith(this, FSLASH_STR))
+    if (strPathIsAbsolute(this))
     {
         result = strDup(this);
     }
@@ -856,7 +856,7 @@ strPathAbsolute(const String *const this, const String *const base)
         ASSERT(base != NULL);
 
         // Base must be absolute to start
-        if (!strBeginsWith(base, FSLASH_STR))
+        if (!strPathIsAbsolute(base))
             THROW_FMT(AssertError, "base path '%s' is not absolute", strZ(base));
 
         MEM_CONTEXT_TEMP_BEGIN()
@@ -883,9 +883,12 @@ strPathAbsolute(const String *const this, const String *const base)
 
                 if (strEq(pathPart, DOTDOT_STR))
                 {
-                    const String *const basePart = strLstGet(baseList, strLstSize(baseList) - 1);
-
-                    if (strSize(basePart) == 0)
+                    // The root cannot be removed (on Windows the root is a drive, e.g. C:)
+#ifdef _WIN32
+                    if (strLstSize(baseList) == 1)
+#else
+                    if (strSize(strLstGet(baseList, strLstSize(baseList) - 1)) == 0)
+#endif
                         THROW_FMT(AssertError, "relative path '%s' goes back too far in base path '%s'", strZ(this), strZ(base));
 
                     strLstRemoveIdx(baseList, strLstSize(baseList) - 1);
@@ -899,7 +902,7 @@ strPathAbsolute(const String *const this, const String *const base)
             MEM_CONTEXT_PRIOR_BEGIN()
             {
                 if (strLstSize(baseList) == 1)
-                    result = strDup(FSLASH_STR);
+                    result = strNewFmt("%s/", strZ(strLstGet(baseList, 0)));
                 else
                     result = strLstJoin(baseList, "/");
             }

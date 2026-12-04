@@ -68,7 +68,7 @@ sckServerFreeResource(THIS_VOID)
 
     ASSERT(this != NULL);
 
-    close(this->socket);
+    sckClose(this->socket);
 
     FUNCTION_LOG_RETURN_VOID();
 }

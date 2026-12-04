@@ -14,10 +14,74 @@ Server Command
 #include "common/debug.h"
 #include "common/fork.h"
 #include "common/io/socket/server.h"
+#include "common/io/socket/session.h"
 #include "common/io/tls/server.h"
 #include "config/config.h"
 #include "config/load.h"
 #include "protocol/helper.h"
+
+#ifdef _WIN32
+
+/***********************************************************************************************************************************
+Windows has no fork() so the server starts a new server process for each connection and passes the socket to it (see
+win32ServerSpawn()). The new process finds the socket and serves the connection rather than listening. Child processes end when the
+server ends. Configuration reload is not supported since Windows has no SIGHUP, so the server must be restarted instead.
+***********************************************************************************************************************************/
+FN_EXTERN void
+cmdServer(const unsigned int argListSize, const char *argList[])
+{
+    FUNCTION_LOG_BEGIN(logLevelDebug);
+        FUNCTION_LOG_PARAM(UINT, argListSize);
+        FUNCTION_LOG_PARAM_P(CHARPY, argList);
+    FUNCTION_LOG_END();
+
+    MEM_CONTEXT_TEMP_BEGIN()
+    {
+        // The TLS server is created in both processes so errors in the configuration are reported when the server starts
+        IoServer *const tlsServer = tlsServerNew(
+            cfgOptionStr(cfgOptTlsServerAddress), cfgOptionStr(cfgOptTlsServerCaFile), cfgOptionStr(cfgOptTlsServerKeyFile),
+            cfgOptionStr(cfgOptTlsServerCertFile), cfgOptionUInt64(cfgOptProtocolTimeout));
+        const int fd = win32ServerSocket();
+
+        // Serve a connection passed by the server
+        if (fd != -1)
+        {
+            IoSession *const socketSession = sckSessionNew(
+                ioSessionRoleServer, fd, cfgOptionStr(cfgOptTlsServerAddress), cfgOptionUInt(cfgOptTlsServerPort),
+                cfgOptionUInt64(cfgOptProtocolTimeout));
+            ProtocolServer *const server = protocolServer(tlsServer, socketSession);
+
+            if (server != NULL)
+                cmdRemote(server);
+        }
+        // Else accept connections until the process is terminated
+        else
+        {
+            IoServer *const socketServer = sckServerNew(
+                cfgOptionStr(cfgOptTlsServerAddress), cfgOptionUInt(cfgOptTlsServerPort), cfgOptionUInt64(cfgOptProtocolTimeout));
+
+            while (true)
+            {
+                IoSession *const socketSession = ioServerAccept(socketServer, NULL);
+
+                if (socketSession != NULL)
+                {
+                    THROW_ON_SYS_ERROR(
+                        win32ServerSpawn(argList, ioSessionFd(socketSession)) == -1, ExecuteError,
+                        "unable to start server process");
+
+                    // Free the socket since the child is now using it
+                    ioSessionFree(socketSession);
+                }
+            }
+        }
+    }
+    MEM_CONTEXT_TEMP_END();
+
+    FUNCTION_LOG_RETURN_VOID();
+}
+
+#else
 
 /***********************************************************************************************************************************
 Local variables
@@ -225,3 +289,5 @@ cmdServer(const unsigned int argListSize, const char *argList[])
 
     FUNCTION_LOG_RETURN_VOID();
 }
+
+#endif

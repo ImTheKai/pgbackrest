@@ -59,7 +59,7 @@ storageNew(
     FUNCTION_AUDIT_HELPER();
 
     ASSERT(type != 0);
-    ASSERT(strSize(path) >= 1 && strZ(path)[0] == '/');
+    ASSERT(strPathIsAbsolute(path));
     ASSERT(driver != NULL);
     ASSERT(interface.info != NULL);
     ASSERT(interface.list != NULL);
@@ -607,6 +607,15 @@ storagePath(const Storage *const this, const String *pathExp, const StoragePathP
 
     String *result;
 
+#ifdef _WIN32
+    // Windows paths, e.g. from options that are not path type, may use \ as a separator
+    String *const pathExpWin32 = pathExp != NULL && strchr(strZ(pathExp), '\\') != NULL ?
+                                     strReplaceChr(strDup(pathExp), '\\', '/') : NULL;
+
+    if (pathExpWin32 != NULL)
+        pathExp = pathExpWin32;
+#endif
+
     // If there is no path expression then return the base storage path
     if (pathExp == NULL)
     {
@@ -615,7 +624,7 @@ storagePath(const Storage *const this, const String *pathExp, const StoragePathP
     else
     {
         // If the path expression is absolute then use it as is
-        if ((strZ(pathExp))[0] == '/')
+        if (strPathIsAbsolute(pathExp))
         {
             // Make sure the base storage path is contained within the path expression
             if (!strEqZ(this->path, "/"))
@@ -691,6 +700,10 @@ storagePath(const Storage *const this, const String *pathExp, const StoragePathP
             strFree(pathEvaluated);
         }
     }
+
+#ifdef _WIN32
+    strFree(pathExpWin32);
+#endif
 
     FUNCTION_TEST_RETURN(STRING, result);
 }

@@ -1364,7 +1364,7 @@ storageSftpOpen(StorageSftp *const this)
 
         do
         {
-            rc = libssh2_session_handshake(this->session, ioSessionFd(this->ioSession));
+            rc = libssh2_session_handshake(this->session, (libssh2_socket_t)ioSessionFd(this->ioSession));
         }
         while (storageSftpWaitFd(this, rc));
 

@@ -217,6 +217,27 @@ FN_EXTERN String *strPath(const String *this);
 // Combine with a base path to get an absolute path
 FN_EXTERN String *strPathAbsolute(const String *this, const String *base);
 
+// Is the path absolute? On Windows a path that begins with a drive letter, e.g. C:/ or C:\, is also absolute.
+FN_INLINE_ALWAYS bool
+strPathIsAbsoluteZ(const char *const path)
+{
+#ifdef _WIN32
+    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':' &&
+        (path[2] == '/' || path[2] == '\\'))
+    {
+        return true;
+    }
+#endif
+
+    return path[0] == '/';
+}
+
+FN_INLINE_ALWAYS bool
+strPathIsAbsolute(const String *const this)
+{
+    return strPathIsAbsoluteZ(strZ(this));
+}
+
 // Replace a character with another character
 FN_EXTERN String *strReplaceChr(String *this, char find, char replace);
 

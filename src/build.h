@@ -42,4 +42,11 @@ Function attributes
 // Indicate that a function is formatted like strftime (and provide format position)
 #define FN_STRFTIME(fmt)                                            __attribute__((format(strftime, fmt, 0)))
 
+/***********************************************************************************************************************************
+Posix compatibility on Windows
+***********************************************************************************************************************************/
+#ifdef _WIN32
+#include "common/win32/port.h"
+#endif
+
 #endif

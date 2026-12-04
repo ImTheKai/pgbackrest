@@ -31,7 +31,7 @@ repoPathIsValid(const String *path)
             path = strPath(path);
 
         // Validate absolute paths
-        if (strBeginsWith(path, FSLASH_STR))
+        if (strPathIsAbsolute(path))
         {
             // Get the repo path using repo storage in case it is remotely configured
             const String *const repoPath = storagePathP(storageRepo(), NULL);
